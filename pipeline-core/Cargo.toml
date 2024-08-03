@@ -1,0 +1,15 @@
+[package]
+name = "pipeline-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+futures = { workspace = true }
+async-stream = "0.3"
+
+chrono = { workspace = true }
+url = { workspace = true }
+
+
+[dev-dependencies]
+tokio = { workspace = true, features = [ "macros", "rt", "time" ] }

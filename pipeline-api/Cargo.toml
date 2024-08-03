@@ -1,0 +1,22 @@
+[package]
+name = "pipeline-api"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+futures = { workspace = true }
+pcore = { package = "pipeline-core", path = "../pipeline-core" }
+
+log = { workspace = true }
+
+[dev-dependencies]
+ppiped = { package = "pipeline-provider-piped", path = "../pipeline-provider-piped" }
+ppeertube = { package = "pipeline-provider-peertube", path = "../pipeline-provider-peertube" }
+
+tokio = { workspace = true, features = [ "macros", "rt", "time", "rt-multi-thread" ] }
+env_logger = "0.11"
+
+reqwest = "0.11"
+
+chrono = { workspace = true }
+url = { workspace = true }

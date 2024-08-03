@@ -1,0 +1,276 @@
+use async_stream::stream;
+use chrono::{TimeDelta, TimeZone, Utc};
+use futures::StreamExt;
+use pcore::{
+    AdditionalChannelData, AdditionalVideoData, Channel, ChannelId, Provider, Video,
+    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+};
+use reqwest::Client;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use url::Url;
+
+mod error;
+
+const MAX_BULK_LOAD_SIZE: usize = 100;
+const MAX_BULK_BUFFERS: usize = 5;
+
+#[derive(Clone)]
+pub struct PipedProvider {
+    api_urls: Vec<Url>,
+    client: Client,
+}
+
+impl PipedProvider {
+    /// Create a new [PipedProvider].
+    ///
+    /// One can configure which [Client] to use, as well as a list of APIs the provider should try out (in order).
+    pub fn new(client: Client, api_urls: Vec<Url>) -> Self {
+        assert!(!api_urls.is_empty());
+        Self { client, api_urls }
+    }
+
+    /// Call a function for each API, returning the first success or (if all failed) the first failure.
+    async fn attempt<F, T, E, Fut, C>(&self, val: C, f: F) -> Result<T, piped::apis::Error<E>>
+    where
+        F: Fn(C, piped::apis::configuration::Configuration) -> Fut,
+        Fut: Future<Output = Result<T, piped::apis::Error<E>>>,
+        C: Clone,
+    {
+        let mut first_err = None;
+        for api in &self.api_urls {
+            log::trace!("Attempting a request with API {}", api);
+            let configuration = self.configuration(api);
+            match f(val.clone(), configuration).await {
+                Ok(res) => {
+                    log::trace!("Attempt with API {} was successfull", api);
+                    return Ok(res);
+                }
+                Err(e) => {
+                    log::warn!("Attemt with API {} did fail due to: {}", api, e);
+                    if first_err.is_none() {
+                        first_err = Some(e)
+                    }
+                }
+            }
+        }
+
+        let first_err = first_err.unwrap();
+        log::error!("All attempts failed. Returning first error {}", first_err);
+        Err(first_err)
+    }
+
+    fn configuration(&self, url: &Url) -> piped::apis::configuration::Configuration {
+        piped::apis::configuration::Configuration {
+            // The Piped SDK already adds a `/` before every request. Some instances get confused by two `/`-es.
+            base_path: url.to_string().strip_suffix('/').unwrap().to_owned(),
+            // Some instances require a user agent to be set.
+            user_agent: Some(format!(
+                "{}/{}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            )),
+            client: self.client.clone(),
+            basic_auth: None,
+            oauth_access_token: None,
+            bearer_access_token: None,
+            api_key: None,
+        }
+    }
+}
+
+impl Provider for PipedProvider {
+    fn platform_id() -> &'static str {
+        "piped"
+    }
+
+    fn videos_for_channels(&self, channels: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {
+        let channels: Vec<ChannelId> = channels.to_vec();
+        let s = self.clone();
+        Box::pin(stream! {
+            log::trace!("Initializing Piped stream for channels {:?}", channels.iter().map(|c| &c.id).collect::<Vec<_>>());
+            yield VideoFetcherStreamResult::Loading(channels.clone());
+
+            // First, query all the feeds in bulk.
+            // Do that in chunks of MAX_BULK_LOAD_SIZE channels (this API does not allow an unlimited number of channels at once), concurrently.
+            let results = futures::stream::iter(channels.clone()).chunks(MAX_BULK_LOAD_SIZE).map(|c| (c, s.clone())).map(|(channels, s)| async move {
+                (channels.clone(), s.attempt(&channels, |channels, configuration| async move {
+                    piped::apis::feed_api::feed_unauthenticated(&configuration, channels.iter().map(|c| c.id.clone()).collect()).await
+                }).await)
+            }).buffer_unordered(MAX_BULK_BUFFERS).collect::<Vec<_>>().await;
+
+            // Group the results by channel.
+            let mut grouped_by_channel = HashMap::new();
+            for (channels, result) in results {
+                match result {
+                    Ok(videos) => {
+                        for video in videos {
+                            grouped_by_channel.entry(video.uploader_url.clone()).and_modify(|videos: &mut Vec<_>| videos.push(video.clone())).or_insert(vec![video.clone()]);
+                        }
+                    },
+                    Err(e) => yield VideoFetcherStreamResult::ErrorLoading(channels.clone(), piped_to_core_error(e)),
+                }
+            }
+
+            // Create streams for each channel.
+            let streams = channels.into_iter().map(|c| (c.clone(), grouped_by_channel.remove(&Some(format!("/channel/{}", c.id))).unwrap_or_default(), s.clone())).map(|(c, cached, s)| stream! {
+                let mut nextpage: Option<String> = None;
+                let mut last_cached_video_url = cached.last().map(|v| v.url.clone());
+
+                if !cached.is_empty() {
+                    yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
+                }
+
+                enum Either<T1, T2> {
+                    Left(T1),
+                    Right(T2)
+                }
+                // Yield all cached values.
+                for video in cached.into_iter().map(|v| if let Some(video) = piped_to_core_video(v.clone()) { Either::Left(video)} else {Either::Right(v.clone())}) {
+                    match video {
+                        Either::Left(video) => yield VideoFetcherStreamResult::NextVideo(video),
+                        Either::Right(failed_conversion) => yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::Error::ConversionFromPipedVideoFailed(failed_conversion)))),
+                    }
+                }
+
+                loop {
+                    yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
+
+                    let result = if let Some(nextpage) = &nextpage {
+                        s.attempt((&c, nextpage), |(c, nextpage), configuration| async move {
+                            piped::apis::channel_api::channel_next_page(&configuration, &c.id, nextpage).await.map(|c| (c.nextpage.flatten().to_owned(), c.related_streams.unwrap_or_default()))
+                        }).await.map_err(piped_to_core_error)
+                    } else {
+                        s.attempt(&c, |c, configuration| async move {
+                            piped::apis::channel_api::channel_info_id(&configuration, &c.id).await.map(|c| (c.nextpage.to_owned(), c.related_streams.unwrap_or_default()))
+                        }).await.map_err(piped_to_core_error)
+                    };
+                    if let Err(e) = result {
+                        yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], e);
+                        break;
+                    }
+
+                    yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
+
+                    let (new_nextpage, videos) = result.unwrap();
+                    let lastpage = new_nextpage.is_none() && nextpage.is_some();
+                    nextpage = new_nextpage;
+
+                    for video in videos {
+                        if let Some(last_cached) = &last_cached_video_url {
+                            if video.url == *last_cached {
+                                last_cached_video_url = None;
+                            }
+                            continue;
+                        }
+                        if let Some(video) = piped_to_core_video(video.clone()) {
+                            yield VideoFetcherStreamResult::NextVideo(video);
+                        } else {
+                            yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::Error::ConversionFromPipedVideoFailed(video))));
+                        }
+                    }
+
+                    if lastpage {
+                        break;
+                    }
+                }
+            }).map(|s| Box::pin(s) as Pin<Box<dyn VideoFetcherStream>>).collect::<Vec<_>>();
+
+            let merged = pcore::merge_video_streams(streams);
+            for await video in merged {
+                yield video;
+            }
+
+        })
+    }
+
+    fn video_information(
+        &self,
+        video: &VideoId,
+    ) -> Pin<Box<dyn Future<Output = Result<AdditionalVideoData, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let video = video.id.to_string();
+        Box::pin(async move {
+            let info = s
+                .attempt(video, |video, configuration| async move {
+                    piped::apis::video_api::stream_info(&configuration, &video).await
+                })
+                .await
+                .map_err(piped_to_core_error)?;
+            Ok(AdditionalVideoData {
+                description: info.description,
+                views: info.views.and_then(|i| i.try_into().ok()),
+                likes: info.likes.and_then(|i| i.try_into().ok()),
+                dislikes: info.dislikes.and_then(|i| i.try_into().ok()),
+                is_live: info.livestream,
+            })
+        })
+    }
+
+    fn channel_information(
+        &self,
+        channel: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<AdditionalChannelData, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let channel = channel.id.to_string();
+        Box::pin(async move {
+            let info = s
+                .attempt(channel, |channel, configuration| async move {
+                    piped::apis::channel_api::channel_info_id(&configuration, &channel).await
+                })
+                .await
+                .map_err(piped_to_core_error)?;
+            Ok(AdditionalChannelData {
+                banner: info.banner_url.and_then(|u| Url::parse(&u).ok()),
+                description: info.description,
+                subscribers: info.subscriber_count.and_then(|s| s.try_into().ok()),
+            })
+        })
+    }
+}
+
+fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {
+    Some(Video {
+        id: VideoId {
+            id: video
+                .url
+                .strip_prefix("/watch?v=")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| video.url.clone()),
+            platform: PipedProvider::platform_id(),
+        },
+        playable_url: Url::parse(&format!("https://youtube.com{}", video.url)).ok()?,
+        uploader: Channel {
+            id: ChannelId {
+                id: video
+                    .uploader_url
+                    .clone()?
+                    .strip_prefix("/channel/")
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| video.uploader_url.unwrap()),
+                platform: PipedProvider::platform_id(),
+            },
+            name: video.uploader_name?,
+            avatar: video
+                .uploader_avatar
+                .flatten()
+                .and_then(|u| Url::parse(&u).ok()),
+        },
+        title: video.title,
+        uploaded: video
+            .uploaded
+            .and_then(|u| Utc.timestamp_millis_opt(u).single())?,
+        duration: Some(TimeDelta::seconds(video.duration as i64)),
+        thumbnail: Url::parse(&video.thumbnail).ok(),
+    })
+}
+
+fn piped_to_core_error<T: Send + Sync + std::fmt::Debug + 'static>(
+    error: piped::apis::Error<T>,
+) -> pcore::Error {
+    match error {
+        piped::apis::Error::Reqwest(_) => pcore::Error::Networking(Box::new(error)),
+        _ => pcore::Error::ProviderSpecific(Box::new(error)),
+    }
+}

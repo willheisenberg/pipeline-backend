@@ -1,0 +1,101 @@
+mod error;
+
+use pcore::{merge_video_streams, ChannelId, Provider, VideoFetcherStream};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+
+pub struct PipelineApi {
+    registered_providers: HashMap<&'static str, Box<dyn Provider + Send + Sync>>,
+}
+
+impl Default for PipelineApi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PipelineApi {
+    pub fn new() -> Self {
+        Self {
+            // registered_providers: providers.iter().map(|s| ((*s as dyn Provider).platform_id(), s)).collect(),
+            registered_providers: HashMap::new(),
+        }
+    }
+
+    pub fn register<P: Provider + Send + Sync + 'static>(&mut self, provider: P) {
+        self.registered_providers
+            .insert(P::platform_id(), Box::new(provider));
+    }
+}
+
+impl Provider for PipelineApi {
+    fn platform_id() -> &'static str
+    where
+        Self: Sized,
+    {
+        ""
+    }
+
+    fn videos_for_channels(&self, channel_ids: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {
+        log::trace!("Querying videos for channels {:?}", channel_ids);
+        let mut dispatch = HashMap::with_capacity(self.registered_providers.len());
+        for channel in channel_ids {
+            dispatch
+                .entry(channel.platform)
+                .and_modify(|v: &mut Vec<_>| v.push(channel.clone()))
+                .or_insert(vec![channel.clone()]);
+        }
+        log::trace!("Dispatched channels to providers: {:?}", dispatch);
+
+        let mut streams = Vec::with_capacity(dispatch.len());
+        for (platform_id, channels) in dispatch {
+            // TODO: Error when platform not found?
+            let Some(provider) = self.registered_providers.get(platform_id) else {
+                log::error!(
+                    "No provider was found for {}; ignoring channels {:?}",
+                    platform_id,
+                    channels
+                );
+                continue;
+            };
+            streams.push(provider.videos_for_channels(&channels));
+        }
+
+        Box::pin(merge_video_streams(streams))
+    }
+
+    fn video_information(
+        &self,
+        video_id: &pcore::VideoId,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::AdditionalVideoData, pcore::Error>> + Send>>
+    {
+        let platform = video_id.platform;
+        let provider = self.registered_providers.get(platform);
+        let Some(provider) = provider else {
+            return Box::pin(async move {
+                Err(pcore::Error::ProviderSpecific(Box::new(
+                    error::Error::ProviderNotFound(platform),
+                )))
+            });
+        };
+        provider.video_information(video_id)
+    }
+
+    fn channel_information(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::AdditionalChannelData, pcore::Error>> + Send>>
+    {
+        let platform = channel_id.platform;
+        let provider = self.registered_providers.get(platform);
+        let Some(provider) = provider else {
+            return Box::pin(async move {
+                Err(pcore::Error::ProviderSpecific(Box::new(
+                    error::Error::ProviderNotFound(platform),
+                )))
+            });
+        };
+        provider.channel_information(channel_id)
+    }
+}
