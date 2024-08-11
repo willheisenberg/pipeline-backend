@@ -11,15 +11,25 @@ use std::future::Future;
 use std::pin::Pin;
 use url::Url;
 
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 mod error;
 
 const MAX_BULK_LOAD_SIZE: usize = 100;
 const MAX_BULK_BUFFERS: usize = 5;
 
+const RATE_LIMIT: usize = 5;
+const RATE_LIMIT_DURATION: Duration = Duration::from_secs(5);
+
 #[derive(Clone)]
 pub struct PipedProvider {
     api_urls: Vec<Url>,
     client: Client,
+
+    // For rate limiting
+    requests: Arc<Mutex<VecDeque<Instant>>>,
 }
 
 impl PipedProvider {
@@ -28,7 +38,11 @@ impl PipedProvider {
     /// One can configure which [Client] to use, as well as a list of APIs the provider should try out (in order).
     pub fn new(client: Client, api_urls: Vec<Url>) -> Self {
         assert!(!api_urls.is_empty());
-        Self { client, api_urls }
+        Self {
+            client,
+            api_urls,
+            requests: Arc::new(Mutex::new(VecDeque::with_capacity(RATE_LIMIT))),
+        }
     }
 
     /// Call a function for each API, returning the first success or (if all failed) the first failure.
@@ -38,6 +52,45 @@ impl PipedProvider {
         Fut: Future<Output = Result<T, piped::apis::Error<E>>>,
         C: Clone,
     {
+        let now = Instant::now();
+        let sleep_duration = {
+            let mut requests = self.requests.lock().expect("Failed to lock requests");
+
+            // Drop requests which are already too far in the past to matter for rate limiting.
+            while let Some(request) = requests.front() {
+                if now.duration_since(*request) > RATE_LIMIT_DURATION {
+                    requests.pop_front();
+                } else {
+                    break;
+                }
+            }
+
+            if requests.len() == RATE_LIMIT {
+                // The next request matters.
+                let first_relevant_request = requests.pop_front();
+
+                // Rust does not support negative durations, therefore do a case distinction.
+                let sleep_duration = first_relevant_request.map(|r| {
+                    if now > r {
+                        RATE_LIMIT_DURATION - now.duration_since(r)
+                    } else {
+                        RATE_LIMIT_DURATION + r.duration_since(now)
+                    }
+                });
+
+                requests.push_back(now + sleep_duration.unwrap_or_default());
+
+                sleep_duration
+            } else {
+                requests.push_back(now);
+                None
+            }
+        };
+
+        if let Some(sleep_duration) = sleep_duration {
+            tokio::time::sleep(sleep_duration).await;
+        }
+
         let mut first_err = None;
         for api in &self.api_urls {
             log::trace!("Attempting a request with API {}", api);

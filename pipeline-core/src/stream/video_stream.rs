@@ -49,7 +49,6 @@ pub fn merge_video_streams(
                         ready.push(ReadyElement(v, stream));
                     }
                     Some(VideoFetcherStreamResult::ErrorLoading(c, e)) => {
-                        pending.remove(first_ready_index);
                         yield VideoFetcherStreamResult::ErrorLoading(c, e);
                     }
                     None => {
