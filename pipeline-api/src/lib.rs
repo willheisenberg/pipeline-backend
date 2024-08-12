@@ -84,8 +84,7 @@ impl Provider for PipelineApi {
     fn channel_information(
         &self,
         channel_id: &ChannelId,
-    ) -> Pin<Box<dyn Future<Output = Result<pcore::AdditionalChannelData, pcore::Error>> + Send>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::Channel, pcore::Error>> + Send>> {
         let platform = channel_id.platform;
         let provider = self.registered_providers.get(platform);
         let Some(provider) = provider else {

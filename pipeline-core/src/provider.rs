@@ -1,4 +1,4 @@
-use crate::{AdditionalChannelData, ChannelId, Error, Video, VideoFetcherStream, VideoId};
+use crate::{Channel, ChannelId, Error, Video, VideoFetcherStream, VideoId};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -22,7 +22,7 @@ pub trait Provider {
     fn channel_information(
         &self,
         channel_id: &ChannelId,
-    ) -> Pin<Box<dyn Future<Output = Result<AdditionalChannelData, Error>> + Send>>;
+    ) -> Pin<Box<dyn Future<Output = Result<Channel, Error>> + Send>>;
 }
 
 #[cfg(test)]
@@ -41,6 +41,9 @@ mod test {
                 platform: "test",
             },
             avatar: None,
+            banner: None,
+            description: None,
+            subscribers: None,
         }
     }
 
@@ -93,16 +96,10 @@ mod test {
             fn channel_information(
                 &self,
                 _channel_id: &ChannelId,
-            ) -> Pin<Box<dyn Future<Output = Result<AdditionalChannelData, Error>> + Send>>
-            {
+            ) -> Pin<Box<dyn Future<Output = Result<Channel, Error>> + Send>> {
                 Box::pin(async {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    futures::future::ready(Ok(AdditionalChannelData {
-                        banner: Default::default(),
-                        description: Default::default(),
-                        subscribers: Default::default(),
-                    }))
-                    .await
+                    futures::future::ready(Ok(dummy_channel("Channel"))).await
                 })
             }
         }

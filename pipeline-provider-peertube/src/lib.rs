@@ -1,6 +1,6 @@
 use async_stream::stream;
 use pcore::{
-    merge_video_streams, AdditionalChannelData, ChannelId, Provider, Video, VideoFetcherStream,
+    merge_video_streams, Channel, ChannelId, Provider, Video, VideoFetcherStream,
     VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
@@ -117,8 +117,7 @@ impl Provider for PeertubeProvider {
     fn channel_information(
         &self,
         channel_id: &ChannelId,
-    ) -> Pin<Box<dyn Future<Output = Result<pcore::AdditionalChannelData, pcore::Error>> + Send>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::Channel, pcore::Error>> + Send>> {
         let client = self.client.clone();
         let channel_id = channel_id.clone();
         Box::pin(async move {
@@ -140,13 +139,19 @@ impl Provider for PeertubeProvider {
                 .await
                 .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
 
-            Ok(AdditionalChannelData {
+            Ok(Channel {
+                id: channel_id,
+                name: response.name,
+                avatar: response
+                    .avatars
+                    .last()
+                    .and_then(|u| Url::parse(&format!("https://{}{}", response.host, u.path)).ok()),
                 description: Some(response.description),
                 subscribers: Some(response.followers_count),
                 banner: response
                     .banners
                     .last()
-                    .and_then(|u| Url::parse(&format!("https:/{}{}", response.host, u.path)).ok()),
+                    .and_then(|u| Url::parse(&format!("https://{}{}", response.host, u.path)).ok()),
             })
         })
     }

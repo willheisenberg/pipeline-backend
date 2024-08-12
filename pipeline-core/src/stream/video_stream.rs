@@ -101,6 +101,9 @@ mod test {
                 platform: "test",
             },
             avatar: None,
+            banner: None,
+            description: None,
+            subscribers: None,
         }
     }
 

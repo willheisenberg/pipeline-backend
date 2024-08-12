@@ -12,9 +12,6 @@ pub struct Channel {
     pub name: String,
 
     pub avatar: Option<Url>,
-}
-
-pub struct AdditionalChannelData {
     pub banner: Option<Url>,
     pub description: Option<String>,
     pub subscribers: Option<u64>,

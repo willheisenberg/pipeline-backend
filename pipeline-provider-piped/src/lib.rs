@@ -2,8 +2,7 @@ use async_stream::stream;
 use chrono::{TimeDelta, TimeZone, Utc};
 use futures::StreamExt;
 use pcore::{
-    AdditionalChannelData, Channel, ChannelId, Provider, Video, VideoFetcherStream,
-    VideoFetcherStreamResult, VideoId,
+    Channel, ChannelId, Provider, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -268,6 +267,9 @@ impl Provider for PipedProvider {
                     },
                     name: info.uploader.unwrap_or_default(),
                     avatar: info.uploader_avatar.and_then(|a| Url::parse(&a).ok()),
+                    banner: None,
+                    description: None,
+                    subscribers: None,
                 },
                 title: info.title.unwrap_or_default(),
                 uploaded: info
@@ -289,10 +291,11 @@ impl Provider for PipedProvider {
 
     fn channel_information(
         &self,
-        channel: &ChannelId,
-    ) -> Pin<Box<dyn Future<Output = Result<AdditionalChannelData, pcore::Error>> + Send>> {
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Channel, pcore::Error>> + Send>> {
         let s = self.clone();
-        let channel = channel.id.to_string();
+        let channel_id = channel_id.clone();
+        let channel = channel_id.id.to_string();
         Box::pin(async move {
             let info = s
                 .attempt(channel, |channel, configuration| async move {
@@ -300,7 +303,10 @@ impl Provider for PipedProvider {
                 })
                 .await
                 .map_err(piped_to_core_error)?;
-            Ok(AdditionalChannelData {
+            Ok(Channel {
+                id: channel_id,
+                name: info.name.unwrap_or_default(),
+                avatar: info.avatar_url.and_then(|u| Url::parse(&u).ok()),
                 banner: info.banner_url.and_then(|u| Url::parse(&u).ok()),
                 description: info.description,
                 subscribers: info.subscriber_count.and_then(|s| s.try_into().ok()),
@@ -335,6 +341,9 @@ fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {
                 .uploader_avatar
                 .flatten()
                 .and_then(|u| Url::parse(&u).ok()),
+            banner: None,
+            description: None,
+            subscribers: None,
         },
         title: video.title,
         uploaded: video

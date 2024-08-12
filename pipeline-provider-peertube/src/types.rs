@@ -12,8 +12,10 @@ pub struct VideosResults {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelResult {
+    pub name: String,
     pub host: String,
     pub description: String,
+    pub avatars: Vec<ImageData>,
     pub banners: Vec<ImageData>,
     pub followers_count: u64,
 }
@@ -67,6 +69,9 @@ impl From<VideoData> for Video {
                 avatar: data.channel.avatars.last().and_then(|a| {
                     Url::parse(&format!("https://{}{}", data.channel.host, a.path)).ok()
                 }),
+                banner: None,
+                description: None,
+                subscribers: None,
             },
             title: data.name,
             uploaded: data.published_at,
