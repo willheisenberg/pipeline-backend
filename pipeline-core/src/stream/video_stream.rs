@@ -116,6 +116,11 @@ mod test {
             uploader: channel.clone(),
             duration: None,
             thumbnail: None,
+            description: None,
+            views: None,
+            likes: None,
+            dislikes: None,
+            is_live: None,
         }
     }
 

@@ -68,8 +68,7 @@ impl Provider for PipelineApi {
     fn video_information(
         &self,
         video_id: &pcore::VideoId,
-    ) -> Pin<Box<dyn Future<Output = Result<pcore::AdditionalVideoData, pcore::Error>> + Send>>
-    {
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::Video, pcore::Error>> + Send>> {
         let platform = video_id.platform;
         let provider = self.registered_providers.get(platform);
         let Some(provider) = provider else {

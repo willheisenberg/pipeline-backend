@@ -1,7 +1,7 @@
 use async_stream::stream;
 use pcore::{
-    merge_video_streams, AdditionalChannelData, AdditionalVideoData, ChannelId, Provider,
-    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    merge_video_streams, AdditionalChannelData, ChannelId, Provider, Video, VideoFetcherStream,
+    VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
 use std::future::Future;
@@ -91,7 +91,7 @@ impl Provider for PeertubeProvider {
     fn video_information(
         &self,
         video_id: &VideoId,
-    ) -> Pin<Box<dyn Future<Output = Result<AdditionalVideoData, pcore::Error>> + Send>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Video, pcore::Error>> + Send>> {
         let client = self.client.clone();
         let video_id = video_id.clone();
         Box::pin(async move {
@@ -110,13 +110,7 @@ impl Provider for PeertubeProvider {
                 .await
                 .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
 
-            Ok(AdditionalVideoData {
-                description: Some(response.description),
-                views: Some(response.views),
-                likes: Some(response.likes),
-                dislikes: Some(response.dislikes),
-                is_live: Some(response.is_live),
-            })
+            Ok(response.into())
         })
     }
 

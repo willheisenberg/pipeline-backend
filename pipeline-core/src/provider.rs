@@ -1,6 +1,4 @@
-use crate::{
-    AdditionalChannelData, AdditionalVideoData, ChannelId, Error, VideoFetcherStream, VideoId,
-};
+use crate::{AdditionalChannelData, ChannelId, Error, Video, VideoFetcherStream, VideoId};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -15,11 +13,11 @@ pub trait Provider {
     /// Return a stream of all [Videos][crate::Video] for a [Channel][crate::Channel].
     fn videos_for_channels(&self, channel_ids: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>>;
 
-    /// Get more information about a [Video][crate::Video].
+    /// Try to fill or update remaining information about a [Video][crate::Video].
     fn video_information(
         &self,
         video_id: &VideoId,
-    ) -> Pin<Box<dyn Future<Output = Result<AdditionalVideoData, Error>> + Send>>;
+    ) -> Pin<Box<dyn Future<Output = Result<Video, Error>> + Send>>;
     /// Get more information about a [Channel][crate::Channel].
     fn channel_information(
         &self,
@@ -29,7 +27,42 @@ pub trait Provider {
 
 #[cfg(test)]
 mod test {
+    use chrono::{TimeZone, Utc};
+    use url::Url;
+
+    use crate::Channel;
+
     use super::*;
+    fn dummy_channel(name: &str) -> Channel {
+        Channel {
+            name: name.to_owned(),
+            id: ChannelId {
+                id: name.to_owned(),
+                platform: "test",
+            },
+            avatar: None,
+        }
+    }
+
+    fn dummy_video(timestamp: i64, title: &str, channel: &Channel) -> Video {
+        Video {
+            id: VideoId {
+                id: format!("{}-{}", timestamp, title),
+                platform: "test",
+            },
+            uploaded: Utc.timestamp_opt(timestamp, 0).unwrap(),
+            title: title.to_owned(),
+            playable_url: Url::parse(&format!("https://test.com/{}", timestamp)).unwrap(),
+            uploader: channel.clone(),
+            duration: None,
+            thumbnail: None,
+            description: None,
+            views: None,
+            likes: None,
+            dislikes: None,
+            is_live: None,
+        }
+    }
 
     #[test]
     fn is_object_save() {
@@ -49,18 +82,11 @@ mod test {
             fn video_information(
                 &self,
                 _video: &VideoId,
-            ) -> Pin<Box<dyn Future<Output = Result<AdditionalVideoData, Error>> + Send>>
-            {
+            ) -> Pin<Box<dyn Future<Output = Result<Video, Error>> + Send>> {
                 Box::pin(async {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    futures::future::ready(Ok(AdditionalVideoData {
-                        description: Default::default(),
-                        views: Default::default(),
-                        likes: Default::default(),
-                        dislikes: Default::default(),
-                        is_live: Default::default(),
-                    }))
-                    .await
+                    futures::future::ready(Ok(dummy_video(123, "Video", &dummy_channel("Channel"))))
+                        .await
                 })
             }
 

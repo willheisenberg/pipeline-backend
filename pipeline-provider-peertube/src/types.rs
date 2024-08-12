@@ -76,6 +76,11 @@ impl From<VideoData> for Video {
                 data.channel.host, data.thumbnail_path
             ))
             .ok(),
+            description: Some(data.description),
+            views: Some(data.views),
+            likes: Some(data.likes),
+            dislikes: Some(data.dislikes),
+            is_live: Some(data.is_live),
         }
     }
 }

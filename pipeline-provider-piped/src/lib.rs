@@ -2,8 +2,8 @@ use async_stream::stream;
 use chrono::{TimeDelta, TimeZone, Utc};
 use futures::StreamExt;
 use pcore::{
-    AdditionalChannelData, AdditionalVideoData, Channel, ChannelId, Provider, Video,
-    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    AdditionalChannelData, Channel, ChannelId, Provider, Video, VideoFetcherStream,
+    VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
 use std::collections::HashMap;
@@ -240,10 +240,11 @@ impl Provider for PipedProvider {
 
     fn video_information(
         &self,
-        video: &VideoId,
-    ) -> Pin<Box<dyn Future<Output = Result<AdditionalVideoData, pcore::Error>> + Send>> {
+        video_id: &VideoId,
+    ) -> Pin<Box<dyn Future<Output = Result<Video, pcore::Error>> + Send>> {
         let s = self.clone();
-        let video = video.id.to_string();
+        let video_id = video_id.clone();
+        let video = video_id.id.to_string();
         Box::pin(async move {
             let info = s
                 .attempt(video, |video, configuration| async move {
@@ -251,7 +252,32 @@ impl Provider for PipedProvider {
                 })
                 .await
                 .map_err(piped_to_core_error)?;
-            Ok(AdditionalVideoData {
+            Ok(Video {
+                id: video_id.clone(),
+                playable_url: Url::parse(&format!("https://youtube.com/watch?v={}", video_id.id))
+                    .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?,
+                uploader: Channel {
+                    id: ChannelId {
+                        id: info
+                            .uploader_url
+                            .as_ref()
+                            .and_then(|s| s.strip_prefix("/channel/"))
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| info.uploader_url.unwrap()),
+                        platform: Self::platform_id(),
+                    },
+                    name: info.uploader.unwrap_or_default(),
+                    avatar: info.uploader_avatar.and_then(|a| Url::parse(&a).ok()),
+                },
+                title: info.title.unwrap_or_default(),
+                uploaded: info
+                    .upload_date
+                    .map(|u| u.parse())
+                    .transpose()
+                    .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?
+                    .unwrap_or_default(),
+                duration: info.duration.map(|d| TimeDelta::seconds(d as i64)),
+                thumbnail: info.thumbnail_url.and_then(|u| Url::parse(&u).ok()),
                 description: info.description,
                 views: info.views.and_then(|i| i.try_into().ok()),
                 likes: info.likes.and_then(|i| i.try_into().ok()),
@@ -316,6 +342,11 @@ fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {
             .and_then(|u| Utc.timestamp_millis_opt(u).single())?,
         duration: Some(TimeDelta::seconds(video.duration as i64)),
         thumbnail: Url::parse(&video.thumbnail).ok(),
+        description: video.short_description.flatten(),
+        views: video.views.map(|v| v as u64),
+        likes: None,
+        dislikes: None,
+        is_live: None,
     })
 }
 

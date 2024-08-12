@@ -20,9 +20,7 @@ pub struct Video {
     pub uploaded: DateTime<Utc>,
     pub duration: Option<TimeDelta>,
     pub thumbnail: Option<Url>,
-}
 
-pub struct AdditionalVideoData {
     pub description: Option<String>,
     pub views: Option<u64>,
     pub likes: Option<u64>,
