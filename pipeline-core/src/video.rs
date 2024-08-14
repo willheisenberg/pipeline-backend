@@ -27,3 +27,22 @@ pub struct Video {
     pub dislikes: Option<u64>,
     pub is_live: Option<bool>,
 }
+
+impl Video {
+    pub fn merge(self, other: Video) -> Self {
+        Self {
+            id: other.id,
+            playable_url: other.playable_url,
+            uploader: self.uploader.merge(other.uploader),
+            title: other.title,
+            uploaded: other.uploaded,
+            duration: other.duration.or(self.duration),
+            thumbnail: other.thumbnail.or(self.thumbnail),
+            description: other.description.or(self.description),
+            views: other.views.or(self.views),
+            likes: other.likes.or(self.likes),
+            dislikes: other.dislikes.or(self.dislikes),
+            is_live: other.is_live.or(self.is_live),
+        }
+    }
+}
