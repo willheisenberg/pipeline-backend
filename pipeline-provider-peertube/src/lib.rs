@@ -1,12 +1,12 @@
 use async_stream::stream;
 use pcore::{
-    merge_video_streams, Channel, ChannelId, Provider, Video, VideoFetcherStream,
-    VideoFetcherStreamResult, VideoId,
+    merge_search_streams, merge_video_streams, ChannelId, Provider, SearchItem, SearchStream,
+    SearchStreamResult, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
 use std::future::Future;
 use std::pin::Pin;
-use types::{ChannelResult, VideoData, VideosResults};
+use types::{ChannelResult, ChannelsResults, VideoData, VideosResults};
 use url::Url;
 
 mod error;
@@ -14,12 +14,13 @@ mod types;
 
 #[derive(Debug, Clone)]
 pub struct PeertubeProvider {
+    search_api: Url,
     client: Client,
 }
 
 impl PeertubeProvider {
-    pub fn new(client: Client) -> Self {
-        Self { client }
+    pub fn new(client: Client, search_api: Url) -> Self {
+        Self { client, search_api }
     }
 
     fn stream_for_channel(&self, channel: &ChannelId) -> impl VideoFetcherStream {
@@ -65,6 +66,91 @@ impl PeertubeProvider {
             }
         }
     }
+
+    fn search_channels(&self, query: &str) -> impl SearchStream {
+        let query = query.to_owned();
+        let client = self.client.clone();
+
+        // TODO: Error?
+        let search_url = self
+            .search_api
+            .join("/api/v1/search/video-channels")
+            .unwrap();
+
+        stream! {
+            let mut start = 0;
+            loop {
+                let mut search_url = search_url.clone();
+                search_url.query_pairs_mut().clear().append_pair("start", &start.to_string()).append_pair("search", &query);
+
+                let response = client.get(search_url).send().await;
+                if let Err(e) = response {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::Networking(Box::new(e)));
+                    break;
+                }
+
+                let response: Result<ChannelsResults, _> = response.unwrap().json().await;
+
+                if let Err(e) = response {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::ProviderSpecific(Box::new(e)));
+                    break;
+                }
+
+                let channels = response.unwrap().data;
+                yield SearchStreamResult::Loaded(Self::platform_id());
+
+                if channels.is_empty() {
+                    break;
+                }
+                start += channels.len();
+
+                for channel in channels {
+                    yield SearchStreamResult::NextItem(SearchItem::Channel(channel.into()));
+                }
+            }
+        }
+    }
+
+    fn search_videos(&self, query: &str) -> impl SearchStream {
+        let query = query.to_owned();
+        let client = self.client.clone();
+
+        // TODO: Error?
+        let search_url = self.search_api.join("/api/v1/search/videos").unwrap();
+
+        stream! {
+            let mut start = 0;
+            loop {
+                let mut search_url = search_url.clone();
+                search_url.query_pairs_mut().clear().append_pair("start", &start.to_string()).append_pair("search", &query);
+
+                let response = client.get(search_url).send().await;
+                if let Err(e) = response {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::Networking(Box::new(e)));
+                    break;
+                }
+
+                let response: Result<VideosResults, _> = response.unwrap().json().await;
+
+                if let Err(e) = response {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::ProviderSpecific(Box::new(e)));
+                    break;
+                }
+
+                let videos = response.unwrap().data;
+                yield SearchStreamResult::Loaded(Self::platform_id());
+
+                if videos.is_empty() {
+                    break;
+                }
+                start += videos.len();
+
+                for video in videos {
+                    yield SearchStreamResult::NextItem(SearchItem::Video(video.into()));
+                }
+            }
+        }
+    }
 }
 
 impl Provider for PeertubeProvider {
@@ -81,6 +167,23 @@ impl Provider for PeertubeProvider {
         Box::pin(stream! {
             let streams = channel_ids.iter().map(|c| Box::pin(s.stream_for_channel(c)) as Pin<Box<dyn VideoFetcherStream>>).collect::<Vec<_>>();
             let merged = merge_video_streams(streams);
+
+            for await result in merged {
+                yield result;
+            }
+        })
+    }
+
+    fn search(&self, query: &str) -> Pin<Box<dyn SearchStream>> {
+        let s = self.clone();
+        let query = query.to_owned();
+        Box::pin(stream! {
+            yield SearchStreamResult::Loading(Self::platform_id());
+
+            let videos_stream = Box::pin(s.search_videos(&query)) as Pin<Box<dyn SearchStream>>;
+            let channels_stream = Box::pin(s.search_channels(&query)) as Pin<Box<dyn SearchStream>>;
+
+            let merged = merge_search_streams(vec![videos_stream, channels_stream]);
 
             for await result in merged {
                 yield result;
@@ -139,20 +242,7 @@ impl Provider for PeertubeProvider {
                 .await
                 .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
 
-            Ok(Channel {
-                id: channel_id,
-                name: response.name,
-                avatar: response
-                    .avatars
-                    .last()
-                    .and_then(|u| Url::parse(&format!("https://{}{}", response.host, u.path)).ok()),
-                description: Some(response.description),
-                subscribers: Some(response.followers_count),
-                banner: response
-                    .banners
-                    .last()
-                    .and_then(|u| Url::parse(&format!("https://{}{}", response.host, u.path)).ok()),
-            })
+            Ok(response.into())
         })
     }
 }

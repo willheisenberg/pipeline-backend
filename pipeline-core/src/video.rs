@@ -1,12 +1,12 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use url::Url;
 
-use crate::Channel;
+use crate::{Channel, PlatformId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VideoId {
     pub id: String,
-    pub platform: &'static str,
+    pub platform: PlatformId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

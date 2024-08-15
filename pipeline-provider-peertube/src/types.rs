@@ -10,14 +10,20 @@ pub struct VideosResults {
 }
 
 #[derive(Deserialize)]
+pub struct ChannelsResults {
+    pub data: Vec<ChannelResult>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelResult {
     pub name: String,
     pub host: String,
-    pub description: String,
+    pub description: Option<String>,
     pub avatars: Vec<ImageData>,
     pub banners: Vec<ImageData>,
     pub followers_count: u64,
+    pub display_name: String,
 }
 
 #[derive(Deserialize)]
@@ -34,7 +40,7 @@ pub struct VideoData {
     pub is_live: bool,
     pub channel: ChannelData,
     pub duration: u64,
-    pub description: String,
+    pub description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -81,11 +87,33 @@ impl From<VideoData> for Video {
                 data.channel.host, data.thumbnail_path
             ))
             .ok(),
-            description: Some(data.description),
+            description: data.description,
             views: Some(data.views),
             likes: Some(data.likes),
             dislikes: Some(data.dislikes),
             is_live: Some(data.is_live),
+        }
+    }
+}
+
+impl From<ChannelResult> for Channel {
+    fn from(data: ChannelResult) -> Self {
+        Self {
+            id: ChannelId {
+                id: format!("{}@{}", data.name, data.host),
+                platform: PeertubeProvider::platform_id(),
+            },
+            name: data.display_name,
+            avatar: data
+                .avatars
+                .last()
+                .and_then(|a| Url::parse(&format!("https://{}{}", data.host, a.path)).ok()),
+            banner: data
+                .banners
+                .last()
+                .and_then(|a| Url::parse(&format!("https://{}{}", data.host, a.path)).ok()),
+            description: data.description,
+            subscribers: Some(data.followers_count),
         }
     }
 }

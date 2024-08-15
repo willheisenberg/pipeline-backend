@@ -2,8 +2,10 @@ use async_stream::stream;
 use chrono::{TimeDelta, TimeZone, Utc};
 use futures::StreamExt;
 use pcore::{
-    Channel, ChannelId, Provider, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    Channel, ChannelId, Provider, SearchItem, SearchStream, SearchStreamResult, Video,
+    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
+use piped::models::SearchFilter;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::future::Future;
@@ -237,6 +239,75 @@ impl Provider for PipedProvider {
         })
     }
 
+    fn search(&self, query: &str) -> Pin<Box<dyn SearchStream>> {
+        let s = self.clone();
+        let query = query.to_string();
+        Box::pin(stream! {
+            let mut nextpage: Option<String> = None;
+
+            loop {
+                yield SearchStreamResult::Loading(Self::platform_id());
+
+                let result = if let Some(nextpage) = &nextpage {
+                    s.attempt(
+                        (&query, nextpage),
+                        |(query, nextpage), configuration| async move {
+                            piped::apis::search_api::search_next_page(
+                                &configuration,
+                                nextpage,
+                                &query,
+                                SearchFilter::All,
+                            )
+                            .await
+                        },
+                    )
+                    .await
+                    .map_err(piped_to_core_error)
+                } else {
+                    s.attempt(&query, |query, configuration| async move {
+                        piped::apis::search_api::search(&configuration, &query, SearchFilter::All)
+                            .await
+                    })
+                    .await
+                    .map_err(piped_to_core_error)
+                };
+
+                if let Err(e) = result {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), e);
+                    break;
+                }
+
+                yield SearchStreamResult::Loaded(Self::platform_id());
+
+                let result = result.unwrap();
+
+                let new_nextpage = result.nextpage.flatten();
+                let lastpage = new_nextpage.is_none() && nextpage.is_some();
+                nextpage = new_nextpage;
+
+                let items = result.items.unwrap_or_default();
+
+                for item in items {
+                    match piped_to_core_search_item(item) {
+                        Ok(Some(item)) => yield SearchStreamResult::NextItem(item.clone()),
+                        Err(e) => {
+                            yield SearchStreamResult::ErrorLoading(
+                                Self::platform_id(),
+                                pcore::Error::ProviderSpecific(Box::new(e)),
+                            )
+                        }
+                        _ => {}
+                    }
+                    // TODO
+                }
+
+                if lastpage {
+                    break;
+                }
+            }
+        })
+    }
+
     fn video_information(
         &self,
         video_id: &VideoId,
@@ -303,16 +374,60 @@ impl Provider for PipedProvider {
                 })
                 .await
                 .map_err(piped_to_core_error)?;
-            Ok(Channel {
-                id: channel_id,
-                name: info.name.unwrap_or_default(),
-                avatar: info.avatar_url.and_then(|u| Url::parse(&u).ok()),
-                banner: info.banner_url.and_then(|u| Url::parse(&u).ok()),
-                description: info.description,
-                subscribers: info.subscriber_count.and_then(|s| s.try_into().ok()),
-            })
+            Ok(
+                piped_to_core_channel(info.clone()).ok_or(pcore::Error::ProviderSpecific(
+                    Box::new(error::Error::ConversionFromPipedChannelFailed(info)),
+                ))?,
+            )
         })
     }
+}
+
+fn piped_to_core_search_item(
+    item: piped::models::SearchItem,
+) -> Result<Option<SearchItem>, error::Error> {
+    match item {
+        piped::models::SearchItem::Stream(v) => piped_to_core_video(*v.clone())
+            .map(|v| Some(SearchItem::Video(v)))
+            .ok_or(error::Error::ConversionFromPipedVideoFailed(*v)),
+        piped::models::SearchItem::Channel(c) => piped_to_core_channel_item(*c.clone())
+            .map(|c| Some(SearchItem::Channel(c)))
+            .ok_or(error::Error::ConversionFromPipedChannelItemFailed(*c)),
+        piped::models::SearchItem::Playlist(_) => Ok(None),
+    }
+}
+
+fn piped_to_core_channel(info: piped::models::ChannelInfo) -> Option<Channel> {
+    Some(Channel {
+        id: ChannelId {
+            id: info.id?,
+            platform: PipedProvider::platform_id(),
+        },
+        name: info.name?,
+        avatar: info.avatar_url.and_then(|u| Url::parse(&u).ok()),
+        banner: info.banner_url.and_then(|u| Url::parse(&u).ok()),
+        description: info.description,
+        subscribers: info.subscriber_count.and_then(|s| s.try_into().ok()),
+    })
+}
+
+fn piped_to_core_channel_item(item: piped::models::ChannelItem) -> Option<Channel> {
+    Some(Channel {
+        id: ChannelId {
+            id: item
+                .url
+                .clone()?
+                .strip_prefix("/channel/")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| item.url.unwrap()),
+            platform: PipedProvider::platform_id(),
+        },
+        name: item.name?,
+        avatar: item.thumbnail.and_then(|u| Url::parse(&u).ok()),
+        banner: None,
+        description: item.description,
+        subscribers: item.subscribers.and_then(|s| s.try_into().ok()),
+    })
 }
 
 fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {

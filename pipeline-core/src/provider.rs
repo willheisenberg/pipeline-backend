@@ -1,9 +1,12 @@
+use crate::stream::SearchStream;
 use crate::{Channel, ChannelId, Error, Video, VideoFetcherStream, VideoId};
 use std::future::Future;
 use std::pin::Pin;
 
+pub type PlatformId = &'static str;
+
 pub trait Provider {
-    fn platform_id() -> &'static str
+    fn platform_id() -> PlatformId
     where
         Self: Sized;
 
@@ -12,6 +15,8 @@ pub trait Provider {
 
     /// Return a stream of all [Videos][crate::Video] for a [Channel][crate::Channel].
     fn videos_for_channels(&self, channel_ids: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>>;
+
+    fn search(&self, query: &str) -> Pin<Box<dyn SearchStream>>;
 
     /// Try to fill or update remaining information about a [Video][crate::Video].
     fn video_information(
@@ -79,6 +84,10 @@ mod test {
                 &self,
                 _channels: &[ChannelId],
             ) -> Pin<Box<dyn VideoFetcherStream>> {
+                Box::pin(futures::stream::empty())
+            }
+
+            fn search(&self, _query: &str) -> Pin<Box<dyn SearchStream>> {
                 Box::pin(futures::stream::empty())
             }
 

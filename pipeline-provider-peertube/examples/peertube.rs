@@ -4,11 +4,15 @@ use pcore::Provider;
 use pcore::VideoFetcherStreamResult;
 use pipeline_provider_peertube::PeertubeProvider;
 use std::io;
+use url::Url;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
-    let provider = PeertubeProvider::new(reqwest::Client::new());
+    let provider = PeertubeProvider::new(
+        reqwest::Client::new(),
+        Url::parse("https://sepiasearch.org/").unwrap(),
+    );
 
     let mut args: Vec<_> = std::env::args().skip(1).collect();
 
@@ -71,6 +75,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let info = provider.channel_information(&v.uploader.id).await?;
                             if let Some(subscribers) = info.subscribers {
                                 println!("\tSubscribers: {}", subscribers);
+                            }
+                            if let Some(avatar) = info.avatar {
+                                println!("\tAvatar: {}", avatar);
                             }
                             if let Some(banner) = info.banner {
                                 println!("\tBanner: {}", banner);

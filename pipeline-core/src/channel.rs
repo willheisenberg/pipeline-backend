@@ -1,9 +1,11 @@
 use url::Url;
 
+use crate::PlatformId;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ChannelId {
     pub id: String,
-    pub platform: &'static str,
+    pub platform: PlatformId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

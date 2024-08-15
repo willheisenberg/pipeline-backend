@@ -1,6 +1,6 @@
 mod error;
 
-use pcore::{merge_video_streams, ChannelId, Provider, VideoFetcherStream};
+use pcore::{merge_search_streams, merge_video_streams, ChannelId, Provider, VideoFetcherStream};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -63,6 +63,16 @@ impl Provider for PipelineApi {
         }
 
         Box::pin(merge_video_streams(streams))
+    }
+
+    fn search(&self, query: &str) -> Pin<Box<dyn pcore::SearchStream>> {
+        let streams = self
+            .registered_providers
+            .values()
+            .map(|p| p.search(query))
+            .collect();
+
+        Box::pin(merge_search_streams(streams))
     }
 
     fn video_information(

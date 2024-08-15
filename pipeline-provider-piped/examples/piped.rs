@@ -80,6 +80,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(subscribers) = info.subscribers {
                                 println!("\tSubscribers: {}", subscribers);
                             }
+                            if let Some(avatar) = info.avatar {
+                                println!("\tAvatar: {}", avatar);
+                            }
                             if let Some(banner) = info.banner {
                                 println!("\tBanner: {}", banner);
                             }

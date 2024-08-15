@@ -8,6 +8,19 @@ use crate::{ChannelId, Error, Video};
 pub trait VideoFetcherStream: Stream<Item = VideoFetcherStreamResult> + Send + Sync {}
 impl<T> VideoFetcherStream for T where T: Stream<Item = VideoFetcherStreamResult> + Send + Sync {}
 
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // The most likely is `NextVideo`; as mentioned in the documentation, if the largest instance occures the most, this lint is counterproductive in that cae.
+pub enum VideoFetcherStreamResult {
+    /// Some channels requires more loading.
+    Loading(Vec<ChannelId>),
+    /// Progress by finishing some channels, but there are still unfinished channels which need to process first.
+    Loaded(Vec<ChannelId>),
+    ///jA channel failed to load.
+    ErrorLoading(Vec<ChannelId>, Error),
+    /// All channels are loaded, and the next video is available.
+    NextVideo(Video),
+}
+
 struct ReadyElement(Video, Pin<Box<dyn VideoFetcherStream>>);
 impl PartialOrd for ReadyElement {
     fn partial_cmp(&self, other: &ReadyElement) -> Option<std::cmp::Ordering> {
@@ -64,19 +77,6 @@ pub fn merge_video_streams(
             yield VideoFetcherStreamResult::NextVideo(video);
         }
     }
-}
-
-#[derive(Debug)]
-#[allow(clippy::large_enum_variant)] // The most likely is `NextVideo`; as mentioned in the documentation, if the largest instance occures the most, this lint is counterproductive in that cae.
-pub enum VideoFetcherStreamResult {
-    /// Some channels requires more loading.
-    Loading(Vec<ChannelId>),
-    /// Progress by finishing some channels, but there are still unfinished channels which need to process first.
-    Loaded(Vec<ChannelId>),
-    ///jA channel failed to load.
-    ErrorLoading(Vec<ChannelId>, Error),
-    /// All channels are loaded, and the next video is available.
-    NextVideo(Video),
 }
 
 #[cfg(test)]

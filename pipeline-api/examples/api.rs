@@ -20,7 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Url::parse("https://pipedapi.syncpundit.io").unwrap(),
         ],
     );
-    let peertube_provider = PeertubeProvider::new(client.clone());
+    let peertube_provider = PeertubeProvider::new(
+        client.clone(),
+        Url::parse("https://sepiasearch.org/").unwrap(),
+    );
 
     let mut api = PipelineApi::new();
     api.register(piped_provider);
