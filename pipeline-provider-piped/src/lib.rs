@@ -2,7 +2,7 @@ use async_stream::stream;
 use chrono::{TimeDelta, TimeZone, Utc};
 use futures::StreamExt;
 use pcore::{
-    Channel, ChannelId, Provider, SearchItem, SearchStream, SearchStreamResult, Video,
+    Channel, ChannelId, PlatformId, Provider, SearchItem, SearchStream, SearchStreamResult, Video,
     VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use piped::models::SearchFilter;
@@ -135,8 +135,8 @@ impl PipedProvider {
 }
 
 impl Provider for PipedProvider {
-    fn platform_id() -> &'static str {
-        "piped"
+    fn platform_id() -> PlatformId {
+        std::borrow::Cow::Borrowed("piped")
     }
 
     fn videos_for_channels(&self, channels: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {

@@ -3,7 +3,7 @@ use crate::{Channel, ChannelId, Error, Video, VideoFetcherStream, VideoId};
 use std::future::Future;
 use std::pin::Pin;
 
-pub type PlatformId = &'static str;
+pub type PlatformId = std::borrow::Cow<'static, str>;
 
 pub trait Provider {
     fn platform_id() -> PlatformId
@@ -33,6 +33,7 @@ pub trait Provider {
 #[cfg(test)]
 mod test {
     use chrono::{TimeZone, Utc};
+    use std::borrow::Cow;
     use url::Url;
 
     use crate::Channel;
@@ -43,7 +44,7 @@ mod test {
             name: name.to_owned(),
             id: ChannelId {
                 id: name.to_owned(),
-                platform: "test",
+                platform: Cow::Borrowed("test"),
             },
             avatar: None,
             banner: None,
@@ -56,7 +57,7 @@ mod test {
         Video {
             id: VideoId {
                 id: format!("{}-{}", timestamp, title),
-                platform: "test",
+                platform: Cow::Borrowed("test"),
             },
             uploaded: Utc.timestamp_opt(timestamp, 0).unwrap(),
             title: title.to_owned(),
@@ -76,8 +77,8 @@ mod test {
     fn is_object_save() {
         struct ProviderImpl;
         impl Provider for ProviderImpl {
-            fn platform_id() -> &'static str {
-                "test"
+            fn platform_id() -> PlatformId {
+                std::borrow::Cow::Borrowed("test")
             }
 
             fn videos_for_channels(

@@ -1,7 +1,7 @@
 use async_stream::stream;
 use pcore::{
-    merge_search_streams, merge_video_streams, ChannelId, Provider, SearchItem, SearchStream,
-    SearchStreamResult, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    merge_search_streams, merge_video_streams, ChannelId, PlatformId, Provider, SearchItem,
+    SearchStream, SearchStreamResult, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use reqwest::Client;
 use std::future::Future;
@@ -154,11 +154,11 @@ impl PeertubeProvider {
 }
 
 impl Provider for PeertubeProvider {
-    fn platform_id() -> &'static str
+    fn platform_id() -> PlatformId
     where
         Self: Sized,
     {
-        "peertube"
+        std::borrow::Cow::Borrowed("peertube")
     }
 
     fn videos_for_channels(&self, channel_ids: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {

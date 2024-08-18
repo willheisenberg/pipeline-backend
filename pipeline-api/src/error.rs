@@ -1,8 +1,10 @@
 use std::fmt::{Display, Formatter};
 
+use pcore::PlatformId;
+
 #[derive(Debug)]
 pub enum Error {
-    ProviderNotFound(&'static str),
+    ProviderNotFound(PlatformId),
 }
 
 impl Display for Error {

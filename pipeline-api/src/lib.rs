@@ -1,12 +1,14 @@
 mod error;
 
-use pcore::{merge_search_streams, merge_video_streams, ChannelId, Provider, VideoFetcherStream};
+use pcore::{
+    merge_search_streams, merge_video_streams, ChannelId, PlatformId, Provider, VideoFetcherStream,
+};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
 pub struct PipelineApi {
-    registered_providers: HashMap<&'static str, Box<dyn Provider + Send + Sync>>,
+    registered_providers: HashMap<std::borrow::Cow<'static, str>, Box<dyn Provider + Send + Sync>>,
 }
 
 impl Default for PipelineApi {
@@ -30,11 +32,11 @@ impl PipelineApi {
 }
 
 impl Provider for PipelineApi {
-    fn platform_id() -> &'static str
+    fn platform_id() -> PlatformId
     where
         Self: Sized,
     {
-        ""
+        std::borrow::Cow::Borrowed("")
     }
 
     fn videos_for_channels(&self, channel_ids: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {
@@ -42,7 +44,7 @@ impl Provider for PipelineApi {
         let mut dispatch = HashMap::with_capacity(self.registered_providers.len());
         for channel in channel_ids {
             dispatch
-                .entry(channel.platform)
+                .entry(channel.platform.clone())
                 .and_modify(|v: &mut Vec<_>| v.push(channel.clone()))
                 .or_insert(vec![channel.clone()]);
         }
@@ -51,7 +53,7 @@ impl Provider for PipelineApi {
         let mut streams = Vec::with_capacity(dispatch.len());
         for (platform_id, channels) in dispatch {
             // TODO: Error when platform not found?
-            let Some(provider) = self.registered_providers.get(platform_id) else {
+            let Some(provider) = self.registered_providers.get(&platform_id) else {
                 log::error!(
                     "No provider was found for {}; ignoring channels {:?}",
                     platform_id,
@@ -79,8 +81,8 @@ impl Provider for PipelineApi {
         &self,
         video_id: &pcore::VideoId,
     ) -> Pin<Box<dyn Future<Output = Result<pcore::Video, pcore::Error>> + Send>> {
-        let platform = video_id.platform;
-        let provider = self.registered_providers.get(platform);
+        let platform = video_id.platform.clone();
+        let provider = self.registered_providers.get(&platform);
         let Some(provider) = provider else {
             return Box::pin(async move {
                 Err(pcore::Error::ProviderSpecific(Box::new(
@@ -95,8 +97,8 @@ impl Provider for PipelineApi {
         &self,
         channel_id: &ChannelId,
     ) -> Pin<Box<dyn Future<Output = Result<pcore::Channel, pcore::Error>> + Send>> {
-        let platform = channel_id.platform;
-        let provider = self.registered_providers.get(platform);
+        let platform = channel_id.platform.clone();
+        let provider = self.registered_providers.get(&platform);
         let Some(provider) = provider else {
             return Box::pin(async move {
                 Err(pcore::Error::ProviderSpecific(Box::new(
