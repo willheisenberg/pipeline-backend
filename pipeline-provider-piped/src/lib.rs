@@ -140,7 +140,7 @@ impl PipedProvider {
 
 impl Provider for PipedProvider {
     fn platform_id() -> PlatformId {
-        std::borrow::Cow::Borrowed("piped")
+        std::borrow::Cow::Borrowed("youtube")
     }
 
     fn videos_for_channels(&self, channels: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {
