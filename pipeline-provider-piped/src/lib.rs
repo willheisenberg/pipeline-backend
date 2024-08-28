@@ -18,6 +18,10 @@ use std::time::{Duration, Instant};
 
 mod error;
 
+// Currently, bulk loading video feeds seems to be broken and returns only a fraction of all videos.
+// See https://github.com/TeamPiped/Piped/issues/3761.
+// Disable it until the issue is fixed.
+const DO_BULK_LOAD: bool = false;
 const MAX_BULK_LOAD_SIZE: usize = 100;
 const MAX_BULK_BUFFERS: usize = 5;
 
@@ -148,11 +152,15 @@ impl Provider for PipedProvider {
 
             // First, query all the feeds in bulk.
             // Do that in chunks of MAX_BULK_LOAD_SIZE channels (this API does not allow an unlimited number of channels at once), concurrently.
-            let results = futures::stream::iter(channels.clone()).chunks(MAX_BULK_LOAD_SIZE).map(|c| (c, s.clone())).map(|(channels, s)| async move {
-                (channels.clone(), s.attempt(&channels, |channels, configuration| async move {
-                    piped::apis::feed_api::feed_unauthenticated(&configuration, channels.iter().map(|c| c.id.clone()).collect()).await
-                }).await)
-            }).buffer_unordered(MAX_BULK_BUFFERS).collect::<Vec<_>>().await;
+            let results = if DO_BULK_LOAD {
+                futures::stream::iter(channels.clone()).chunks(MAX_BULK_LOAD_SIZE).map(|c| (c, s.clone())).map(|(channels, s)| async move {
+                    (channels.clone(), s.attempt(&channels, |channels, configuration| async move {
+                        piped::apis::feed_api::feed_unauthenticated(&configuration, channels.iter().map(|c| c.id.clone()).collect()).await
+                    }).await)
+                }).buffer_unordered(MAX_BULK_BUFFERS).collect::<Vec<_>>().await
+            } else {
+                vec![]
+            };
 
             // Group the results by channel.
             let mut grouped_by_channel = HashMap::new();
