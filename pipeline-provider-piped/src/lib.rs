@@ -201,6 +201,7 @@ impl Provider for PipedProvider {
 
                     let result = if let Some(nextpage) = &nextpage {
                         s.attempt((&c, nextpage), |(c, nextpage), configuration| async move {
+                            log::trace!("Requesting for channel {} with nextpage {:?}", c.id, nextpage);
                             piped::apis::channel_api::channel_next_page(&configuration, &c.id, nextpage).await.map(|c| (c.nextpage.flatten().to_owned(), c.related_streams.unwrap_or_default()))
                         }).await.map_err(piped_to_core_error)
                     } else {
@@ -216,7 +217,7 @@ impl Provider for PipedProvider {
                     yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
 
                     let (new_nextpage, videos) = result.unwrap();
-                    let lastpage = new_nextpage.is_none() && nextpage.is_some();
+                    let lastpage = new_nextpage.is_none() && nextpage.is_some() || videos.is_empty();
                     nextpage = new_nextpage;
 
                     for video in videos {
