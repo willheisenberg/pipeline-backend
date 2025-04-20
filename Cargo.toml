@@ -14,5 +14,6 @@ tokio = "1"
 
 chrono = "0.4"
 url = "2.5"
+rand = { version = "0.9", features = ["thread_rng"] }
 
 log = "0.4"

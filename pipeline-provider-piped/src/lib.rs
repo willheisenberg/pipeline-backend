@@ -6,6 +6,7 @@ use pcore::{
     VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use piped::models::SearchFilter;
+use rand::prelude::*;
 use reqwest::Client;
 use std::collections::HashMap;
 use std::future::Future;
@@ -28,38 +29,55 @@ const MAX_BULK_BUFFERS: usize = 5;
 const RATE_LIMIT: usize = 5;
 const RATE_LIMIT_DURATION: Duration = Duration::from_secs(5);
 
+/// In which order the APIs will be attempted for each request.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum RequestOrder {
+    /// Try the APIs in the order they were given.
+    InOrder,
+    /// Shuffle the API list for each requests.
+    Random,
+}
+
 #[derive(Clone)]
 pub struct PipedProvider {
     api_urls: Vec<Url>,
     client: Client,
+    request_order: RequestOrder,
 
     // For rate limiting
-    requests: Arc<Mutex<VecDeque<Instant>>>,
+    // Has one entry for each API.
+    // The entries correspond to the timestamps the request was made.
+    requests: Vec<Arc<Mutex<VecDeque<Instant>>>>,
 }
 
 impl PipedProvider {
     /// Create a new [PipedProvider].
     ///
-    /// One can configure which [Client] to use, as well as a list of APIs the provider should try out (in order).
-    pub fn new(client: Client, api_urls: Vec<Url>) -> Self {
-        assert!(!api_urls.is_empty());
+    /// One can configure which [Client] to use, as well as a list of APIs the provider should try out.
+    /// The [RequestOrder] specifies in which order requests will be done.
+    /// Note that due to rate limiting, it is recommended to set it to [RequestOrder::Random].
+    pub fn new(client: Client, api_urls: Vec<Url>, request_order: RequestOrder) -> Self {
+        let num_api_urls = api_urls.len();
+        assert!(num_api_urls > 0);
         Self {
             client,
             api_urls,
-            requests: Arc::new(Mutex::new(VecDeque::with_capacity(RATE_LIMIT))),
+            request_order,
+            requests: std::iter::repeat_with(|| {
+                Arc::new(Mutex::new(VecDeque::with_capacity(RATE_LIMIT)))
+            })
+            .take(num_api_urls)
+            .collect(),
         }
     }
 
-    /// Call a function for each API, returning the first success or (if all failed) the first failure.
-    async fn attempt<F, T, E, Fut, C>(&self, val: C, f: F) -> Result<T, piped::apis::Error<E>>
-    where
-        F: Fn(C, piped::apis::configuration::Configuration) -> Fut,
-        Fut: Future<Output = Result<T, piped::apis::Error<E>>>,
-        C: Clone,
-    {
+    async fn rate_limit_for_instance(&self, instance_number: usize) {
+        assert!(instance_number < self.requests.len());
         let now = Instant::now();
         let sleep_duration = {
-            let mut requests = self.requests.lock().expect("Failed to lock requests");
+            let mut requests = self.requests[instance_number]
+                .lock()
+                .expect("Failed to lock requests");
 
             // Drop requests which are already too far in the past to matter for rate limiting.
             while let Some(request) = requests.front() {
@@ -93,11 +111,30 @@ impl PipedProvider {
         };
 
         if let Some(sleep_duration) = sleep_duration {
+            log::trace!(
+                "Rate limit for instance number {} hit. Will wait {}ms.",
+                instance_number,
+                sleep_duration.as_millis()
+            );
             tokio::time::sleep(sleep_duration).await;
         }
+    }
 
+    /// Call a function for each API, returning the first success or (if all failed) the first failure.
+    async fn attempt<F, T, E, Fut, C>(&self, val: C, f: F) -> Result<T, piped::apis::Error<E>>
+    where
+        F: Fn(C, piped::apis::configuration::Configuration) -> Fut,
+        Fut: Future<Output = Result<T, piped::apis::Error<E>>>,
+        C: Clone,
+    {
         let mut first_err = None;
-        for api in &self.api_urls {
+        let mut api_order: Vec<_> = (0..self.api_urls.len()).collect();
+        if self.request_order == RequestOrder::Random {
+            api_order.shuffle(&mut rand::rng());
+        }
+        for api_index in api_order {
+            self.rate_limit_for_instance(api_index).await;
+            let api = &self.api_urls[api_index];
             log::trace!("Attempting a request with API {}", api);
             let configuration = self.configuration(api);
             match f(val.clone(), configuration).await {

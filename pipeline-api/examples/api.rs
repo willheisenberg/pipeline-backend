@@ -4,7 +4,7 @@ use pcore::Provider;
 use pcore::VideoFetcherStreamResult;
 use pipeline_api::PipelineApi;
 use ppeertube::PeertubeProvider;
-use ppiped::PipedProvider;
+use ppiped::{PipedProvider, RequestOrder};
 use std::io;
 use url::Url;
 
@@ -19,6 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Url::parse("https://pipedapi-libre.kavin.rocks").unwrap(),
             Url::parse("https://pipedapi.syncpundit.io").unwrap(),
         ],
+        RequestOrder::Random,
     );
     let peertube_provider = PeertubeProvider::new(
         client.clone(),
