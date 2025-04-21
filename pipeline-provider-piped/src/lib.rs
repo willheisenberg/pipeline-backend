@@ -29,6 +29,8 @@ const MAX_BULK_BUFFERS: usize = 5;
 const RATE_LIMIT: usize = 5;
 const RATE_LIMIT_DURATION: Duration = Duration::from_secs(5);
 
+const PIPED_INSTANCE_DISCOVERY: &str = "https://piped-instances.kavin.rocks/";
+
 /// In which order the APIs will be attempted for each request.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum RequestOrder {
@@ -69,6 +71,30 @@ impl PipedProvider {
             .take(num_api_urls)
             .collect(),
         }
+    }
+
+    pub async fn find_instances(client: &Client) -> Result<Vec<Url>, pcore::Error> {
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        struct Instance {
+            api_url: Url,
+        }
+
+        let instances: Vec<Instance> = client
+            .get(PIPED_INSTANCE_DISCOVERY)
+            .send()
+            .await
+            .map_err(|e| {
+                pcore::Error::Networking(Box::new(e) as Box<dyn std::error::Error + Send + Sync>)
+            })?
+            .json()
+            .await
+            .map_err(|e| {
+                pcore::Error::Networking(Box::new(e) as Box<dyn std::error::Error + Send + Sync>)
+            })?;
+
+        Ok(instances.into_iter().map(|i| i.api_url).collect())
     }
 
     async fn rate_limit_for_instance(&self, instance_number: usize) {

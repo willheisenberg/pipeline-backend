@@ -11,15 +11,8 @@ use url::Url;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
     let client = reqwest::Client::new();
-    let piped_provider = PipedProvider::new(
-        client.clone(),
-        vec![
-            Url::parse("https://pipedapi.kavin.rocks").unwrap(),
-            Url::parse("https://pipedapi-libre.kavin.rocks").unwrap(),
-            Url::parse("https://pipedapi.syncpundit.io").unwrap(),
-        ],
-        RequestOrder::Random,
-    );
+    let piped_instances = PipedProvider::find_instances(&client).await?;
+    let piped_provider = PipedProvider::new(client.clone(), piped_instances, RequestOrder::Random);
     let peertube_provider = PeertubeProvider::new(
         client.clone(),
         Url::parse("https://sepiasearch.org/").unwrap(),

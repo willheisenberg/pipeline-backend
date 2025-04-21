@@ -894,7 +894,6 @@ dependencies = [
  "pipeline-core",
  "reqwest",
  "serde",
- "serde_json",
  "tokio",
  "url",
 ]
@@ -912,6 +911,7 @@ dependencies = [
  "pipeline-core",
  "rand",
  "reqwest",
+ "serde",
  "tokio",
  "url",
 ]

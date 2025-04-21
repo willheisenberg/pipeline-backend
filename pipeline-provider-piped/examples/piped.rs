@@ -4,20 +4,13 @@ use pcore::Provider;
 use pcore::VideoFetcherStreamResult;
 use pipeline_provider_piped::{PipedProvider, RequestOrder};
 use std::io;
-use url::Url;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();
-    let provider = PipedProvider::new(
-        reqwest::Client::new(),
-        vec![
-            Url::parse("https://pipedapi.kavin.rocks").unwrap(),
-            Url::parse("https://pipedapi-libre.kavin.rocks").unwrap(),
-            Url::parse("https://pipedapi.syncpundit.io").unwrap(),
-        ],
-        RequestOrder::Random,
-    );
+    let client = reqwest::Client::new();
+    let instances = PipedProvider::find_instances(&client).await?;
+    let provider = PipedProvider::new(client, instances, RequestOrder::Random);
 
     let mut args: Vec<_> = std::env::args().skip(1).collect();
 
