@@ -845,7 +845,7 @@ checksum = "8b870d8c151b6f2fb93e84a13146138f05d02ed11c7e7c54f8826aaaf7c9f184"
 [[package]]
 name = "piped-openapi-sdk"
 version = "1.0.0"
-source = "git+https://gitlab.com/schmiddi-on-mobile/piped-rs#47e962fae9563e9a4b5a97756a448146b2b02413"
+source = "git+https://gitlab.com/schmiddi-on-mobile/piped-rs.git#47e962fae9563e9a4b5a97756a448146b2b02413"
 dependencies = [
  "reqwest",
  "serde",
