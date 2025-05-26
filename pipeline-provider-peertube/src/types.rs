@@ -92,6 +92,8 @@ impl From<VideoData> for Video {
             likes: Some(data.likes),
             dislikes: Some(data.dislikes),
             is_live: Some(data.is_live),
+            // As far as I can see, Peertube currently does not have paying for videos built-in.
+            requires_payment: Some(false),
         }
     }
 }
