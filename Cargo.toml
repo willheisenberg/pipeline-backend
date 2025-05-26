@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 
-members = [
+members = [ "piped-openapi-sdk",
     "pipeline-api",
     "pipeline-core",
     "pipeline-provider-peertube",
@@ -18,5 +18,5 @@ rand = { version = "0.9", features = ["thread_rng"] }
 
 log = "0.4"
 
-reqwest = { version = "0.11", features = [ "json" ] }
+reqwest = { version = "0.12", features = [ "json" ] }
 serde = { version = "1", features = [ "derive" ] }
