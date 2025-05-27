@@ -8,7 +8,7 @@ repository = "https://gitlab.com/schmiddi-on-mobile/pipeline-backend"
 
 [dependencies]
 pcore = { package = "pipeline-core", path = "../pipeline-core" }
-piped = { package = "piped-openapi-sdk", git = "https://gitlab.com/schmiddi-on-mobile/piped-rs.git", version = "1.0.0"}
+piped = { package = "piped-openapi-sdk", path = "../piped-openapi-sdk" }
 
 reqwest = { workspace = true }
 tokio = { workspace = true, features = [ "time"] }
