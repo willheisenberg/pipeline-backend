@@ -26,6 +26,7 @@ pub struct Video {
     pub likes: Option<u64>,
     pub dislikes: Option<u64>,
     pub is_live: Option<bool>,
+    pub requires_payment: Option<bool>,
 }
 
 impl Video {
@@ -43,6 +44,7 @@ impl Video {
             likes: other.likes.or(self.likes),
             dislikes: other.dislikes.or(self.dislikes),
             is_live: other.is_live.or(self.is_live),
+            requires_payment: other.requires_payment.or(self.requires_payment),
         }
     }
 }

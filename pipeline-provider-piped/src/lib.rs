@@ -424,10 +424,11 @@ impl Provider for PipedProvider {
                 duration: info.duration.map(|d| TimeDelta::seconds(d as i64)),
                 thumbnail: info.thumbnail_url.and_then(|u| Url::parse(&u).ok()),
                 description: info.description,
-                views: info.views.and_then(|i| i.try_into().ok()),
+                views: piped_to_core_views(info.views),
                 likes: info.likes.and_then(|i| i.try_into().ok()),
                 dislikes: info.dislikes.and_then(|i| i.try_into().ok()),
                 is_live: info.livestream,
+                requires_payment: piped_views_to_requires_payment(info.views),
             })
         })
     }
@@ -453,6 +454,21 @@ impl Provider for PipedProvider {
             )
         })
     }
+}
+
+fn piped_to_core_views(v: Option<i64>) -> Option<u64> {
+    // Some videos have -1 views.
+    // As far as I can see, this is for videos which require payment.
+    // Set views to "None" for those cases.
+    if v == Some(-1) {
+        return None;
+    }
+    v.and_then(|v| v.try_into().ok())
+}
+
+fn piped_views_to_requires_payment(v: Option<i64>) -> Option<bool> {
+    // As far as I can see, videos have -1 views if they require payment.
+    v.map(|v| v == -1)
 }
 
 fn piped_to_core_search_item(
@@ -539,10 +555,11 @@ fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {
         duration: Some(TimeDelta::seconds(video.duration as i64)),
         thumbnail: Url::parse(&video.thumbnail).ok(),
         description: video.short_description.flatten(),
-        views: video.views.map(|v| v as u64),
+        views: piped_to_core_views(video.views),
         likes: None,
         dislikes: None,
         is_live: None,
+        requires_payment: piped_views_to_requires_payment(video.views),
     })
 }
 
