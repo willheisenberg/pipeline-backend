@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod error;
+mod util;
 
 // Currently, bulk loading video feeds seems to be broken and returns only a fraction of all videos.
 // See https://github.com/TeamPiped/Piped/issues/3761.
@@ -423,7 +424,7 @@ impl Provider for PipedProvider {
                     .unwrap_or_default(),
                 duration: info.duration.map(|d| TimeDelta::seconds(d as i64)),
                 thumbnail: info.thumbnail_url.and_then(|u| Url::parse(&u).ok()),
-                description: info.description,
+                description: info.description.map(util::unescape_description),
                 views: piped_to_core_views(info.views),
                 likes: info.likes.and_then(|i| i.try_into().ok()),
                 dislikes: info.dislikes.and_then(|i| i.try_into().ok()),
@@ -494,7 +495,7 @@ fn piped_to_core_channel(info: piped::models::ChannelInfo) -> Option<Channel> {
         name: info.name?,
         avatar: info.avatar_url.and_then(|u| Url::parse(&u).ok()),
         banner: info.banner_url.and_then(|u| Url::parse(&u).ok()),
-        description: info.description,
+        description: info.description.map(util::unescape_description),
         subscribers: info.subscriber_count.and_then(|s| s.try_into().ok()),
     })
 }
@@ -513,7 +514,7 @@ fn piped_to_core_channel_item(item: piped::models::ChannelItem) -> Option<Channe
         name: item.name?,
         avatar: item.thumbnail.and_then(|u| Url::parse(&u).ok()),
         banner: None,
-        description: item.description,
+        description: item.description.map(util::unescape_description),
         subscribers: item.subscribers.and_then(|s| s.try_into().ok()),
     })
 }
@@ -554,7 +555,10 @@ fn piped_to_core_video(video: piped::models::StreamItem) -> Option<Video> {
             .and_then(|u| Utc.timestamp_millis_opt(u).single())?,
         duration: Some(TimeDelta::seconds(video.duration as i64)),
         thumbnail: Url::parse(&video.thumbnail).ok(),
-        description: video.short_description.flatten(),
+        description: video
+            .short_description
+            .flatten()
+            .map(util::unescape_description),
         views: piped_to_core_views(video.views),
         likes: None,
         dislikes: None,
