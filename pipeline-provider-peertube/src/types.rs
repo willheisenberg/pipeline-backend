@@ -54,7 +54,7 @@ pub struct ChannelData {
 
 #[derive(Deserialize)]
 pub struct ImageData {
-    pub width: u64,
+    pub width: Option<u64>,
     pub path: String,
 }
 
