@@ -354,7 +354,11 @@ impl Provider for PipedProvider {
 
                 let result = result.unwrap();
 
-                let new_nextpage = result.nextpage.flatten();
+                let mut new_nextpage = result.nextpage.flatten();
+                // If nextpage is "null", this also indicates that no nextpage is available.
+                if new_nextpage.as_deref() == Some("null") {
+                    new_nextpage = None;
+                }
                 let lastpage = new_nextpage.is_none() && nextpage.is_some();
                 nextpage = new_nextpage;
 
