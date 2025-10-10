@@ -256,7 +256,7 @@ impl Provider for PipedProvider {
                 for video in cached.into_iter().map(|v| if let Some(video) = piped_to_core_video(v.clone()) { Either::Left(video)} else {Either::Right(v.clone())}) {
                     match video {
                         Either::Left(video) => yield VideoFetcherStreamResult::NextVideo(video),
-                        Either::Right(failed_conversion) => yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::Error::ConversionFromPipedVideoFailed(failed_conversion)))),
+                        Either::Right(failed_conversion) => yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::ConversionError::Video(failed_conversion)))),
                     }
                 }
 
@@ -294,7 +294,7 @@ impl Provider for PipedProvider {
                         if let Some(video) = piped_to_core_video(video.clone()) {
                             yield VideoFetcherStreamResult::NextVideo(video);
                         } else {
-                            yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::Error::ConversionFromPipedVideoFailed(video))));
+                            yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(error::ConversionError::Video(video))));
                         }
                     }
 
@@ -328,7 +328,7 @@ impl Provider for PipedProvider {
                             piped::apis::search_api::search_next_page(
                                 &configuration,
                                 nextpage,
-                                &query,
+                                query,
                                 SearchFilter::All,
                             )
                             .await
@@ -338,7 +338,7 @@ impl Provider for PipedProvider {
                     .map_err(piped_to_core_error)
                 } else {
                     s.attempt(&query, |query, configuration| async move {
-                        piped::apis::search_api::search(&configuration, &query, SearchFilter::All)
+                        piped::apis::search_api::search(&configuration, query, SearchFilter::All)
                             .await
                     })
                     .await
@@ -452,11 +452,9 @@ impl Provider for PipedProvider {
                 })
                 .await
                 .map_err(piped_to_core_error)?;
-            Ok(
-                piped_to_core_channel(info.clone()).ok_or(pcore::Error::ProviderSpecific(
-                    Box::new(error::Error::ConversionFromPipedChannelFailed(info)),
-                ))?,
-            )
+            piped_to_core_channel(info.clone()).ok_or(pcore::Error::ProviderSpecific(Box::new(
+                error::ConversionError::Channel(info),
+            )))
         })
     }
 }
@@ -476,16 +474,17 @@ fn piped_views_to_requires_payment(v: Option<i64>) -> Option<bool> {
     v.map(|v| v == -1)
 }
 
+#[allow(clippy::result_large_err)]
 fn piped_to_core_search_item(
     item: piped::models::SearchItem,
-) -> Result<Option<SearchItem>, error::Error> {
+) -> Result<Option<SearchItem>, error::ConversionError> {
     match item {
         piped::models::SearchItem::Stream(v) => piped_to_core_video(*v.clone())
             .map(|v| Some(SearchItem::Video(v)))
-            .ok_or(error::Error::ConversionFromPipedVideoFailed(*v)),
+            .ok_or(error::ConversionError::Video(*v)),
         piped::models::SearchItem::Channel(c) => piped_to_core_channel_item(*c.clone())
             .map(|c| Some(SearchItem::Channel(c)))
-            .ok_or(error::Error::ConversionFromPipedChannelItemFailed(*c)),
+            .ok_or(error::ConversionError::ChannelItem(*c)),
         piped::models::SearchItem::Playlist(_) => Ok(None),
     }
 }
