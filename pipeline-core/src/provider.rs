@@ -70,6 +70,7 @@ mod test {
             likes: None,
             dislikes: None,
             is_live: None,
+            requires_payment: None,
         }
     }
 

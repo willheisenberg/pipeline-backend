@@ -86,6 +86,7 @@ mod test {
     use futures::channel::mpsc;
     use futures::pin_mut;
     use futures::{SinkExt, StreamExt};
+    use std::borrow::Cow;
     use std::collections::HashSet;
     use std::hash::{Hash, Hasher};
     use std::pin::Pin;
@@ -98,7 +99,7 @@ mod test {
             name: name.to_owned(),
             id: ChannelId {
                 id: name.to_owned(),
-                platform: "test",
+                platform: Cow::Borrowed("test"),
             },
             avatar: None,
             banner: None,
@@ -111,7 +112,7 @@ mod test {
         Video {
             id: VideoId {
                 id: format!("{}-{}", timestamp, title),
-                platform: "test",
+                platform: Cow::Borrowed("test"),
             },
             uploaded: Utc.timestamp_opt(timestamp, 0).unwrap(),
             title: title.to_owned(),
@@ -124,6 +125,7 @@ mod test {
             likes: None,
             dislikes: None,
             is_live: None,
+            requires_payment: None,
         }
     }
 
