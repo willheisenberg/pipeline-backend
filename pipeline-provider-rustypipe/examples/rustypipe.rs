@@ -1,0 +1,106 @@
+use futures::StreamExt;
+use pcore::ChannelId;
+use pcore::Provider;
+use pcore::VideoFetcherStreamResult;
+use pipeline_provider_rustypipe::RustyPipeProvider;
+use std::io;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    env_logger::init();
+    let mut storage_path = std::env::temp_dir();
+    storage_path.push("pipeline-provider-rustypipe");
+    std::fs::create_dir_all(&storage_path).expect("Failed to create storag for rustypipe");
+    let provider = RustyPipeProvider::new(storage_path).expect("Failed to setup RustyPipeProvider");
+
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+
+    if args.is_empty() {
+        args = vec![
+            "UCld68syR8Wi-GY_n4CaoJGA".to_owned(),
+            "UCVls1GmFKf6WlTraIb_IaJg".to_owned(),
+        ];
+    }
+
+    let result_stream = provider.videos_for_channels(
+        &args
+            .into_iter()
+            .map(|s| ChannelId {
+                id: s,
+                platform: pipeline_provider_rustypipe::RustyPipeProvider::platform_id(),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut result_stream = result_stream.enumerate();
+
+    let stdin = io::stdin();
+    let mut buf = String::new();
+
+    while let Some((i, result)) = result_stream.next().await {
+        match &result {
+            VideoFetcherStreamResult::NextVideo(v) => {
+                println!("{:02} (VIDEO): {} -- {} ()", i, v.uploader.name, v.title);
+
+                loop {
+                    buf.clear();
+                    stdin.read_line(&mut buf)?;
+
+                    match buf.trim() {
+                        "v" => {
+                            let info = provider.video_information(&v.id).await?;
+                            println!("\tUrl: {}", v.playable_url);
+                            println!("\tUploaded: {}", v.uploaded);
+                            if let Some(thumbnail) = &v.thumbnail {
+                                println!("\tThumbnail: {}", thumbnail);
+                            }
+                            if let Some(duration) = &v.duration {
+                                println!("\tDuration: {}s", duration.num_seconds());
+                            }
+                            if let Some(views) = info.views {
+                                println!("\tViews: {}", views);
+                            }
+                            if let Some(likes) = info.likes {
+                                println!("\tLikes: {}", likes);
+                            }
+                            if let Some(dislikes) = info.dislikes {
+                                println!("\tDislikes: {}", dislikes);
+                            }
+                            if let Some(description) = info.description {
+                                println!("\tDescription:");
+                                println!("\t\t{}", description.replace('\n', "\n\t\t"));
+                            }
+                        }
+                        "c" => {
+                            let info = provider.channel_information(&v.uploader.id).await?;
+                            if let Some(subscribers) = info.subscribers {
+                                println!("\tSubscribers: {}", subscribers);
+                            }
+                            if let Some(avatar) = info.avatar {
+                                println!("\tAvatar: {}", avatar);
+                            }
+                            if let Some(banner) = info.banner {
+                                println!("\tBanner: {}", banner);
+                            }
+                            if let Some(description) = info.description {
+                                println!("\tDescription:");
+                                println!("\t\t{}", description.replace('\n', "\n\t\t"));
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            VideoFetcherStreamResult::Loading(c) => {
+                println!("{:02} (LOADI): {:?}", i, c);
+            }
+            VideoFetcherStreamResult::Loaded(c) => {
+                println!("{:02} (LOADD): {:?})", i, c);
+            }
+            VideoFetcherStreamResult::ErrorLoading(c, e) => {
+                println!("{:02} (ERROR): {:?} -- {}", i, c, e);
+            }
+        }
+    }
+
+    Ok(())
+}
