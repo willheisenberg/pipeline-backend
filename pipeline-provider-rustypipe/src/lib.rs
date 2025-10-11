@@ -1,0 +1,288 @@
+use async_stream::stream;
+use chrono::TimeDelta;
+use pcore::{
+    Channel, ChannelId, PlatformId, Provider, SearchItem, SearchStream, SearchStreamResult, Video,
+    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+};
+use rustypipe::client::RustyPipe;
+use rustypipe::model::YouTubeItem;
+use rustypipe::model::richtext::ToPlaintext;
+use std::future::Future;
+use std::pin::Pin;
+use url::Url;
+
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct RustyPipeProvider {
+    rusty_pipe: RustyPipe,
+}
+
+impl RustyPipeProvider {
+    /// Create a new [RustyPipeProvider].
+    // TODO: Configurable Client
+    // TODO: Error
+    pub fn new<P: Into<PathBuf>>(storage_dir: P) -> Result<Self, Box<dyn std::error::Error>> {
+        Ok(Self {
+            rusty_pipe: RustyPipe::builder().storage_dir(storage_dir).build()?,
+        })
+    }
+
+    fn channel_information_sync(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Channel, pcore::Error>> + Send + Sync>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            let result = s.rusty_pipe.query().channel_videos(channel_id.id).await;
+
+            if let Err(e) = result {
+                return Err(pcore::Error::ProviderSpecific(Box::new(e)));
+            }
+
+            let channel = result.unwrap();
+            Ok(rustypipe_channel_info_to_core_channel(channel))
+        })
+    }
+}
+
+impl Provider for RustyPipeProvider {
+    fn platform_id() -> PlatformId {
+        std::borrow::Cow::Borrowed("youtube")
+    }
+
+    fn videos_for_channels(&self, channels: &[ChannelId]) -> Pin<Box<dyn VideoFetcherStream>> {
+        let channels: Vec<ChannelId> = channels.to_vec();
+        let s = self.clone();
+        Box::pin(stream! {
+            let streams = channels.into_iter().map(|c| (c, s.clone())).map(|(c, s)| stream! {
+                yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
+
+                // The `channel_videos_order` does not return any channel name or similar things, need to query that first.
+                let channel = s.channel_information_sync(&c).await;
+
+                if let Err(e) = channel {
+                    yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                    return;
+                }
+
+                let channel = channel.unwrap();
+
+                let q = s.rusty_pipe.query();
+                let result = q.channel_videos_order(&c.id, rustypipe::param::ChannelOrder::Latest).await;
+
+                if let Err(e) = result {
+                    yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                    return;
+                }
+
+                let mut paginator = Some(result.unwrap());
+
+                while let Some(mut page) = paginator {
+                    for item in page.items.drain(..) {
+                        let Some(video) = rustypipe_to_core_video_for_channel(&item, channel.clone()) else {
+                            log::warn!("Failed to convert rustypipe video to channel: {:#?}", item);
+                            continue;
+                        };
+                        yield VideoFetcherStreamResult::NextVideo(video);
+                    }
+
+                    yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
+                    let result = page.next(&q).await;
+                    if let Err(e) = result {
+                        yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                        return;
+                    }
+
+                    yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
+                    paginator = result.unwrap();
+
+                }
+
+            }).map(|s| Box::pin(s) as Pin<Box<dyn VideoFetcherStream>>).collect::<Vec<_>>();
+
+            let merged = pcore::merge_video_streams(streams);
+            for await video in merged {
+                yield video;
+            }
+        })
+    }
+
+    fn search(&self, query: &str) -> Pin<Box<dyn SearchStream>> {
+        let q = self.rusty_pipe.query();
+        let query = query.to_owned();
+        Box::pin(stream! {
+            yield SearchStreamResult::Loading(Self::platform_id());
+            let result = q.search::<YouTubeItem, &str>(&query).await;
+
+            if let Err(e) = result {
+                yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::ProviderSpecific(Box::new(e)));
+                return;
+            }
+
+            let result = result.unwrap();
+
+            yield SearchStreamResult::Loaded(Self::platform_id());
+
+            let mut paginator = Some(result.items);
+
+            while let Some(mut page) = paginator {
+                for item in page.items.drain(..) {
+                    match item {
+                        YouTubeItem::Video(video) => {
+                            let Some(video) = rustypipe_to_core_video(&video) else {
+                                log::warn!("Failed to convert rustypipe video to channel: {:#?}", video);
+                              continue;
+                            };
+                            yield SearchStreamResult::NextItem(SearchItem::Video(video));
+                        }
+                        YouTubeItem::Playlist(_playlist) => {}
+                        YouTubeItem::Channel(channel) => {
+                            yield SearchStreamResult::NextItem(SearchItem::Channel(rustypipe_channel_item_to_core_channel(channel)));
+                        }
+                    }
+                }
+
+                yield SearchStreamResult::Loading(Self::platform_id());
+                let result = page.next(&q).await;
+                if let Err(e) = result {
+                    yield SearchStreamResult::ErrorLoading(Self::platform_id(), pcore::Error::ProviderSpecific(Box::new(e)));
+                    return;
+                }
+
+                yield SearchStreamResult::Loaded(Self::platform_id());
+                paginator = result.unwrap();
+            }
+
+        })
+    }
+
+    fn video_information(
+        &self,
+        video_id: &VideoId,
+    ) -> Pin<Box<dyn Future<Output = Result<Video, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let video_id = video_id.clone();
+        Box::pin(async move {
+            let result = s.rusty_pipe.query().video_details(video_id.id).await;
+
+            if let Err(e) = result {
+                return Err(pcore::Error::ProviderSpecific(Box::new(e)));
+            }
+
+            let video = result.unwrap();
+            Ok(rustypipe_video_details_to_core_video(video))
+        })
+    }
+
+    fn channel_information(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Channel, pcore::Error>> + Send>> {
+        self.channel_information_sync(channel_id)
+    }
+}
+
+fn rustypipe_to_core_video(v: &rustypipe::model::VideoItem) -> Option<pcore::Video> {
+    let c = v.channel.as_ref().expect("Video to have a channel").clone();
+    rustypipe_to_core_video_for_channel(v, rustypipe_channel_tag_to_core_channel(c))
+}
+
+fn rustypipe_to_core_video_for_channel(
+    v: &rustypipe::model::VideoItem,
+    c: pcore::Channel,
+) -> Option<pcore::Video> {
+    Some(Video {
+        playable_url: Url::parse_with_params("https://youtube.com/watch", &[("v", &v.id)])
+            .expect("YouTube URL parseable with video ID"),
+        id: VideoId {
+            id: v.id.to_owned(),
+            platform: RustyPipeProvider::platform_id(),
+        },
+        uploader: c,
+        title: v.name.to_owned(),
+        uploaded: chrono::DateTime::from_timestamp(v.publish_date?.unix_timestamp(), 0)
+            .expect("Time to be convertible into chrono DateTime"),
+        duration: v.duration.map(|s| TimeDelta::seconds(s as i64)),
+        thumbnail: v.thumbnail.iter().flat_map(|t| Url::parse(&t.url)).next(),
+        description: v.short_description.to_owned(),
+        views: v.view_count,
+        likes: None,
+        dislikes: None,
+        is_live: Some(v.is_live),
+        // TODO: I'm not sure this is always the correct measure.
+        requires_payment: Some(v.view_count.is_none()),
+    })
+}
+
+fn rustypipe_channel_tag_to_core_channel(c: rustypipe::model::ChannelTag) -> pcore::Channel {
+    pcore::Channel {
+        id: ChannelId {
+            id: c.id,
+            platform: RustyPipeProvider::platform_id(),
+        },
+        name: c.name,
+        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        banner: None,
+        description: None,
+        subscribers: c.subscriber_count,
+    }
+}
+
+fn rustypipe_channel_item_to_core_channel(c: rustypipe::model::ChannelItem) -> pcore::Channel {
+    pcore::Channel {
+        id: ChannelId {
+            id: c.id,
+            platform: RustyPipeProvider::platform_id(),
+        },
+        name: c.name,
+        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        banner: None,
+        description: Some(c.short_description),
+        subscribers: c.subscriber_count,
+    }
+}
+
+fn rustypipe_channel_info_to_core_channel<T>(c: rustypipe::model::Channel<T>) -> pcore::Channel {
+    pcore::Channel {
+        id: ChannelId {
+            id: c.id,
+            platform: RustyPipeProvider::platform_id(),
+        },
+        name: c.name,
+        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        banner: c.banner.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        description: Some(c.description),
+        subscribers: c.subscriber_count,
+    }
+}
+
+fn rustypipe_video_details_to_core_video(v: rustypipe::model::VideoDetails) -> pcore::Video {
+    Video {
+        playable_url: Url::parse_with_params("https://youtube.com/watch", &[("v", &v.id)])
+            .expect("YouTube URL parseable with video ID"),
+        id: VideoId {
+            id: v.id,
+            platform: RustyPipeProvider::platform_id(),
+        },
+        uploader: rustypipe_channel_tag_to_core_channel(v.channel),
+        title: v.name,
+        uploaded: chrono::DateTime::from_timestamp(
+            v.publish_date
+                .expect("Video to have a published time")
+                .unix_timestamp(),
+            0,
+        )
+        .expect("Time to be convertible into chrono DateTime"),
+        duration: None,
+        thumbnail: None,
+        description: Some(v.description.to_plaintext()),
+        views: Some(v.view_count),
+        likes: v.like_count.map(|l| l as u64),
+        dislikes: None,
+        is_live: Some(v.is_live),
+        // TODO
+        requires_payment: None,
+    }
+}

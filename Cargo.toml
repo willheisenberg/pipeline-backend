@@ -6,6 +6,7 @@ members = [ "piped-openapi-sdk",
     "pipeline-core",
     "pipeline-provider-peertube",
     "pipeline-provider-piped",
+    "pipeline-provider-rustypipe",
 ]
 
 [workspace.dependencies]
