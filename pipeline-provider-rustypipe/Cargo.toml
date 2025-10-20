@@ -9,7 +9,7 @@ repository = "https://gitlab.com/schmiddi-on-mobile/pipeline-backend"
 
 [dependencies]
 pcore = { package = "pipeline-core", path = "../pipeline-core" }
-rustypipe = "0.11.4"
+rustypipe = { git = "https://codeberg.org/ThetaDev/rustypipe.git", rev = "6035e6db4e" }
 
 reqwest = { workspace = true }
 tokio = { workspace = true, features = [ "time"] }

@@ -1489,8 +1489,7 @@ checksum = "8a0d197bd2c9dc6e53b84da9556a69ba4cdfab8619eb41a8bd1cc2027a0f6b1d"
 [[package]]
 name = "rustypipe"
 version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bf8d7c42ac7860a078f63f90d6513dd3833585337e65b5fca9f74ddba2d59ef"
+source = "git+https://codeberg.org/ThetaDev/rustypipe.git?rev=6035e6db4e#6035e6db4e613038e14fe775f0d2eae889737d93"
 dependencies = [
  "data-encoding",
  "fancy-regex",
