@@ -24,7 +24,10 @@ impl RustyPipeProvider {
     // TODO: Error
     pub fn new<P: Into<PathBuf>>(storage_dir: P) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            rusty_pipe: RustyPipe::builder().storage_dir(storage_dir).build()?,
+            rusty_pipe: RustyPipe::builder()
+                .storage_dir(storage_dir)
+                .no_reporter()
+                .build()?,
         })
     }
 
@@ -185,7 +188,7 @@ impl Provider for RustyPipeProvider {
 }
 
 fn rustypipe_to_core_video(v: &rustypipe::model::VideoItem) -> Option<pcore::Video> {
-    let c = v.channel.as_ref().expect("Video to have a channel").clone();
+    let c = v.channel.clone()?;
     rustypipe_to_core_video_for_channel(v, rustypipe_channel_tag_to_core_channel(c))
 }
 
@@ -205,7 +208,12 @@ fn rustypipe_to_core_video_for_channel(
         uploaded: chrono::DateTime::from_timestamp(v.publish_date?.unix_timestamp(), 0)
             .expect("Time to be convertible into chrono DateTime"),
         duration: v.duration.map(|s| TimeDelta::seconds(s as i64)),
-        thumbnail: v.thumbnail.iter().flat_map(|t| Url::parse(&t.url)).next(),
+        thumbnail: v
+            .thumbnail
+            .iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
         description: v.short_description.to_owned(),
         views: v.view_count,
         likes: None,
@@ -223,7 +231,12 @@ fn rustypipe_channel_tag_to_core_channel(c: rustypipe::model::ChannelTag) -> pco
             platform: RustyPipeProvider::platform_id(),
         },
         name: c.name,
-        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        avatar: c
+            .avatar
+            .into_iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
         banner: None,
         description: None,
         subscribers: c.subscriber_count,
@@ -237,7 +250,12 @@ fn rustypipe_channel_item_to_core_channel(c: rustypipe::model::ChannelItem) -> p
             platform: RustyPipeProvider::platform_id(),
         },
         name: c.name,
-        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        avatar: c
+            .avatar
+            .into_iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
         banner: None,
         description: Some(c.short_description),
         subscribers: c.subscriber_count,
@@ -251,8 +269,18 @@ fn rustypipe_channel_info_to_core_channel<T>(c: rustypipe::model::Channel<T>) ->
             platform: RustyPipeProvider::platform_id(),
         },
         name: c.name,
-        avatar: c.avatar.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
-        banner: c.banner.into_iter().flat_map(|t| Url::parse(&t.url)).next(),
+        avatar: c
+            .avatar
+            .into_iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
+        banner: c
+            .banner
+            .into_iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
         description: Some(c.description),
         subscribers: c.subscriber_count,
     }
