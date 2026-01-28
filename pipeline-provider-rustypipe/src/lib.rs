@@ -185,7 +185,7 @@ impl Provider for RustyPipeProvider {
 }
 
 fn rustypipe_to_core_video(v: &rustypipe::model::VideoItem) -> Option<pcore::Video> {
-    let c = v.channel.as_ref().expect("Video to have a channel").clone();
+    let c = v.channel.clone()?;
     rustypipe_to_core_video_for_channel(v, rustypipe_channel_tag_to_core_channel(c))
 }
 
