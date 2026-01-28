@@ -24,7 +24,10 @@ impl RustyPipeProvider {
     // TODO: Error
     pub fn new<P: Into<PathBuf>>(storage_dir: P) -> Result<Self, Box<dyn std::error::Error>> {
         Ok(Self {
-            rusty_pipe: RustyPipe::builder().storage_dir(storage_dir).build()?,
+            rusty_pipe: RustyPipe::builder()
+                .storage_dir(storage_dir)
+                .no_reporter()
+                .build()?,
         })
     }
 
