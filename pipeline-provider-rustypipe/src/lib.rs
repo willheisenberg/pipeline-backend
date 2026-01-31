@@ -79,6 +79,7 @@ impl Provider for RustyPipeProvider {
                     yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
                     return;
                 }
+                yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
 
                 let mut paginator = Some(result.unwrap());
 
