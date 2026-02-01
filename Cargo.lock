@@ -1143,6 +1143,7 @@ dependencies = [
  "async-stream",
  "chrono",
  "futures",
+ "log",
  "tokio",
  "url",
 ]
