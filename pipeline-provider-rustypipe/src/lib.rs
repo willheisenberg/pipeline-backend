@@ -73,7 +73,7 @@ impl Provider for RustyPipeProvider {
                 let channel = channel.unwrap();
 
                 let q = s.rusty_pipe.query();
-                let result = q.channel_videos_order(&c.id, rustypipe::param::ChannelOrder::Latest).await;
+                let result = q.channel_videos(&c.id).await;
 
                 if let Err(e) = result {
                     yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
@@ -81,7 +81,7 @@ impl Provider for RustyPipeProvider {
                 }
                 yield VideoFetcherStreamResult::Loaded(vec![c.clone()]);
 
-                let mut paginator = Some(result.unwrap());
+                let mut paginator = Some(result.unwrap().content);
 
                 while let Some(mut page) = paginator {
                     for item in page.items.drain(..) {
