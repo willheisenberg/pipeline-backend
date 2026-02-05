@@ -1,12 +1,14 @@
 [workspace]
 resolver = "2"
 
-members = [ "piped-openapi-sdk",
+members = [
+    "piped-openapi-sdk",
     "pipeline-api",
     "pipeline-core",
     "pipeline-provider-peertube",
     "pipeline-provider-piped",
     "pipeline-provider-rustypipe",
+    "pipeline-provider-yt-dlp",
 ]
 
 [workspace.dependencies]

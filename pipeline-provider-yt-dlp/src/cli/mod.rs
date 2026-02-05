@@ -1,0 +1,85 @@
+mod types;
+
+use crate::error::Error;
+pub(crate) use types::*;
+
+use tokio::{process::Command, sync::Semaphore};
+use url::Url;
+
+use std::ops::RangeInclusive;
+
+// Spawning too many yt-dlp commands at once is very inperformant.
+// Ensure only a limited amout is spawned using a semaphore.
+static SEMAPHORE: Semaphore = Semaphore::const_new(5);
+
+pub(crate) async fn playlist(
+    url: &Url,
+    range: RangeInclusive<u64>,
+) -> Result<Vec<VideoInformation>, Error> {
+    let range = format!("{}:{}", range.start(), range.end());
+
+    let _guard = SEMAPHORE.acquire().await;
+    let output = Command::new("yt-dlp")
+        .arg("--dump-json")
+        .arg("--flat-playlist")
+        .arg("--extractor-args")
+        .arg("youtubetab:approximate_date")
+        .arg("-I")
+        .arg(range)
+        .arg(url.as_str())
+        .output()
+        .await?;
+
+    Ok(serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<VideoInformation>()
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+// TODO: Does not seem to support getting channels?
+pub(crate) async fn search(
+    prefix: &str,
+    query: &str,
+    range: RangeInclusive<u64>,
+) -> Result<Vec<VideoInformation>, Error> {
+    let query = format!("{}{}:{}", prefix, range.end(), query);
+    let range = format!("{}:{}", range.start(), range.end());
+
+    let _guard = SEMAPHORE.acquire().await;
+    let output = Command::new("yt-dlp")
+        .arg("--dump-json")
+        .arg("--flat-playlist")
+        .arg("--extractor-args")
+        .arg("youtubetab:approximate_date")
+        .arg("-I")
+        .arg(range)
+        .arg(query)
+        .output()
+        .await?;
+
+    Ok(serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<VideoInformation>()
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub(crate) async fn video_information(url: &Url) -> Result<VideoInformation, Error> {
+    let _guard = SEMAPHORE.acquire().await;
+    let output = Command::new("yt-dlp")
+        .arg("--dump-json")
+        .arg(url.as_str())
+        .output()
+        .await?;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+pub(crate) async fn channel_information(url: &Url) -> Result<ChannelInformation, Error> {
+    let _guard = SEMAPHORE.acquire().await;
+    let output = Command::new("yt-dlp")
+        .arg("-I")
+        .arg("0")
+        .arg("-O")
+        .arg("playlist:%()j")
+        .arg(url.as_str())
+        .output()
+        .await?;
+    Ok(serde_json::from_slice(&output.stdout)?)
+}

@@ -1200,6 +1200,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pipeline-provider-yt-dlp"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "chrono",
+ "pipeline-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -11,7 +11,7 @@
   {
     devShells.${system}.default =
       pkgs.mkShell {
-        nativeBuildInputs = with pkgs; [ openssl pkg-config clippy cargo gcc openapi-generator-cli ];
+        nativeBuildInputs = with pkgs; [ openssl pkg-config clippy cargo gcc openapi-generator-cli yt-dlp ];
       };
     formatter = pkgs.nixpkgs-fmt;
   };

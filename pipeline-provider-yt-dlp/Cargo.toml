@@ -1,0 +1,20 @@
+[package]
+name = "pipeline-provider-yt-dlp"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+homepage = "https://mobile.schmidhuberj.de/pipeline"
+repository = "https://gitlab.com/schmiddi-on-mobile/pipeline-backend"
+
+[dependencies]
+pcore = { package = "pipeline-core", path = "../pipeline-core" }
+
+tokio = { workspace = true, features = [ "process", "sync" ] }
+serde = { workspace = true }
+serde_json = "1.0"
+url = { workspace = true }
+chrono = { workspace = true }
+async-stream = "0.3"
+
+[dev-dependencies]
+tokio = { workspace = true, features = [ "macros", "rt", "time", "rt-multi-thread" ] }
