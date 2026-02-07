@@ -8,6 +8,7 @@ members = [
     "pipeline-provider-peertube",
     "pipeline-provider-piped",
     "pipeline-provider-rustypipe",
+    "pipeline-provider-youtube-rss",
     "pipeline-provider-yt-dlp",
 ]
 
