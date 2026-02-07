@@ -2,6 +2,9 @@
 name = "pipeline-provider-youtube-rss"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
+homepage = "https://mobile.schmidhuberj.de/pipeline"
+repository = "https://gitlab.com/schmiddi-on-mobile/pipeline-backend"
 
 [dependencies]
 pcore = { package = "pipeline-core", path = "../pipeline-core" }

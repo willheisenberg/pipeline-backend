@@ -14,11 +14,11 @@ mod serde;
 mod types;
 
 #[derive(Clone)]
-pub struct YoutubeRssProvider {
+pub struct YouTubeRssProvider {
     client: Client,
 }
 
-impl YoutubeRssProvider {
+impl YouTubeRssProvider {
     pub fn new(client: Client) -> Self {
         Self { client }
     }
@@ -102,7 +102,7 @@ impl YoutubeRssProvider {
     }
 }
 
-impl Provider for YoutubeRssProvider {
+impl Provider for YouTubeRssProvider {
     fn platform_id() -> pcore::PlatformId
     where
         Self: Sized,
