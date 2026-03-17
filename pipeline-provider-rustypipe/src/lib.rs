@@ -59,9 +59,8 @@ impl Provider for RustyPipeProvider {
         let channels: Vec<ChannelId> = channels.to_vec();
         let s = self.clone();
         Box::pin(stream! {
+            yield VideoFetcherStreamResult::Loading(channels.clone());
             let streams = channels.into_iter().map(|c| (c, s.clone())).map(|(c, s)| stream! {
-                yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
-
                 // The `channel_videos_order` does not return any channel name or similar things, need to query that first.
                 let channel = s.channel_information_sync(&c).await;
 
@@ -84,12 +83,19 @@ impl Provider for RustyPipeProvider {
                 let mut paginator = Some(result.unwrap().content);
 
                 while let Some(mut page) = paginator {
+                    let mut had_video = false;
                     for item in page.items.drain(..) {
                         let Some(video) = rustypipe_to_core_video_for_channel(&item, channel.clone()) else {
-                            log::warn!("Failed to convert rustypipe video to channel: {:#?}", item);
+                            log::warn!("Failed to convert rustypipe video for channel: {:#?}", item);
                             continue;
                         };
+                        had_video = true;
                         yield VideoFetcherStreamResult::NextVideo(video);
+                    }
+
+                    if !had_video {
+                        log::warn!("Failed to convert any rustypipe video (or this page was empty); assuming the stream finished");
+                        break;
                     }
 
                     yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
