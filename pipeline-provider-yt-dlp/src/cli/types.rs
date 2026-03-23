@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use std::path::PathBuf;
 use url::Url;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -40,4 +41,28 @@ pub(crate) struct ChannelInformation {
     pub(crate) channel_follower_count: Option<u64>,
     pub(crate) description: Option<String>,
     pub(crate) thumbnails: Vec<Thumbnail>,
+}
+
+#[derive(Debug)]
+pub enum DownloadOutput {
+    Log(String),
+    Progress(DownloadProgress),
+    Error(crate::error::Error),
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadProgress {
+    pub status: DownloadStatus,
+    #[serde(rename = "_percent")]
+    pub percent: f64,
+    pub eta: Option<u64>,
+    pub filename: PathBuf,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub enum DownloadStatus {
+    #[serde(rename = "downloading")]
+    Downloading,
+    #[serde(rename = "finished")]
+    Finished,
 }

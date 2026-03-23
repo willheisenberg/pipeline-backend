@@ -2,11 +2,17 @@ mod types;
 
 use crate::error::Error;
 pub(crate) use types::*;
+pub use types::{DownloadOutput, DownloadProgress, DownloadStatus};
 
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::{process::Command, sync::Semaphore};
 use url::Url;
 
 use std::ops::RangeInclusive;
+
+use std::{ffi::OsStr, pin::Pin, process::Stdio};
+
+use futures::Stream;
 
 // Spawning too many yt-dlp commands at once is very inperformant.
 // Ensure only a limited amout is spawned using a semaphore.
@@ -82,4 +88,59 @@ pub(crate) async fn channel_information(url: &Url) -> Result<ChannelInformation,
         .output()
         .await?;
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+pub fn download<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
+    url: &Url,
+    args: I,
+) -> Result<Pin<Box<impl Stream<Item = DownloadOutput> + use<I, S>>>, Error> {
+    let mut child = Command::new("yt-dlp")
+        .args(args)
+        .arg("--progress-template")
+        .arg("%(progress)j\n")
+        .arg(url.as_str())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().unwrap();
+    let mut stdout = BufReader::new(stdout);
+    let mut buf = String::new();
+    Ok(Box::pin(async_stream::stream! {
+        loop {
+            let read = stdout.read_line(&mut buf).await;
+            match read {
+                Ok(r) => {
+                    if r == 0 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    yield DownloadOutput::Error(e.into());
+                }
+            }
+
+            buf = buf.trim().to_owned();
+
+            if buf.is_empty() {
+                break;
+            }
+
+            if buf.starts_with('[') {
+                yield DownloadOutput::Log(buf.clone());
+                buf.clear();
+                continue;
+            }
+
+            let parsed = serde_json::from_str(&buf);
+            match parsed {
+                Ok(l) => {
+                    yield DownloadOutput::Progress(l)
+                },
+                Err(e) => {
+                    yield DownloadOutput::Error(e.into());
+                }
+            }
+
+            buf.clear();
+        }
+    }))
 }
