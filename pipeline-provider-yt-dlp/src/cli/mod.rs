@@ -2,7 +2,7 @@ mod types;
 
 use crate::error::Error;
 pub(crate) use types::*;
-pub use types::{DownloadOutput, DownloadProgress, DownloadStatus};
+pub use types::{CompletionInformation, DownloadOutput, DownloadProgress, DownloadStatus};
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::{process::Command, sync::Semaphore};
@@ -96,8 +96,11 @@ pub fn download<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
 ) -> Result<Pin<Box<impl Stream<Item = DownloadOutput> + use<I, S>>>, Error> {
     let mut child = Command::new("yt-dlp")
         .args(args)
+        .arg("--progress")
         .arg("--progress-template")
         .arg("%(progress)j\n")
+        .arg("--print")
+        .arg("after_move:%()j\n")
         .arg(url.as_str())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -110,7 +113,7 @@ pub fn download<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
             match read {
                 Ok(r) => {
                     if r == 0 {
-                        break;
+                        return;
                     }
                 }
                 Err(e) => {
@@ -121,10 +124,10 @@ pub fn download<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
             buf = buf.trim().to_owned();
 
             if buf.is_empty() {
-                break;
+                continue;
             }
 
-            if buf.starts_with('[') {
+            if !buf.starts_with('{') {
                 yield DownloadOutput::Log(buf.clone());
                 buf.clear();
                 continue;
@@ -135,8 +138,14 @@ pub fn download<I: IntoIterator<Item = S>, S: AsRef<OsStr>>(
                 Ok(l) => {
                     yield DownloadOutput::Progress(l)
                 },
-                Err(e) => {
-                    yield DownloadOutput::Error(e.into());
+                Err(_) => {
+                    let completion = serde_json::from_str(&buf);
+                    match completion {
+                        Ok(c) => { yield DownloadOutput::Finished(c) },
+                        Err(e) => {
+                            yield DownloadOutput::Error(e.into());
+                        }
+                    }
                 }
             }
 

@@ -47,6 +47,7 @@ pub(crate) struct ChannelInformation {
 pub enum DownloadOutput {
     Log(String),
     Progress(DownloadProgress),
+    Finished(CompletionInformation),
     Error(crate::error::Error),
 }
 
@@ -56,6 +57,10 @@ pub struct DownloadProgress {
     #[serde(rename = "_percent")]
     pub percent: f64,
     pub eta: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CompletionInformation {
     pub filename: PathBuf,
 }
 
