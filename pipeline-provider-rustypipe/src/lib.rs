@@ -1,11 +1,13 @@
 use async_stream::stream;
 use chrono::TimeDelta;
 use pcore::{
-    Channel, ChannelId, PlatformId, Provider, SearchItem, SearchStream, SearchStreamResult, Video,
-    VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    Channel, ChannelId, CommentContinuation, CommentOrder, CommentPage, PlatformId, Provider,
+    SearchItem, SearchStream, SearchStreamResult, Video, VideoFetcherStream,
+    VideoFetcherStreamResult, VideoId,
 };
 use rustypipe::client::RustyPipe;
 use rustypipe::model::YouTubeItem;
+use rustypipe::model::paginator::Paginator;
 use rustypipe::model::richtext::ToPlaintext;
 use std::future::Future;
 use std::pin::Pin;
@@ -191,6 +193,101 @@ impl Provider for RustyPipeProvider {
         channel_id: &ChannelId,
     ) -> Pin<Box<dyn Future<Output = Result<Channel, pcore::Error>> + Send>> {
         self.channel_information_sync(channel_id)
+    }
+
+    fn comments(
+        &self,
+        video_id: &VideoId,
+        order: CommentOrder,
+    ) -> Pin<Box<dyn Future<Output = Result<CommentPage, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let video_id = video_id.clone();
+        Box::pin(async move {
+            // The first page of comments is part of the video details.
+            let details = s
+                .rusty_pipe
+                .query()
+                .video_details(video_id.id)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            let paginator = match order {
+                CommentOrder::Top => details.top_comments,
+                CommentOrder::Newest => details.latest_comments,
+            };
+            // The video details only contain the token for the first page, but not its comments.
+            let paginator = if paginator.items.is_empty() {
+                match paginator.next(s.rusty_pipe.query()).await {
+                    Ok(Some(p)) => p,
+                    Ok(None) => paginator,
+                    Err(e) => return Err(pcore::Error::ProviderSpecific(Box::new(e))),
+                }
+            } else {
+                paginator
+            };
+            Ok(rustypipe_comments_to_core_page(paginator))
+        })
+    }
+
+    fn comments_continuation(
+        &self,
+        continuation: &CommentContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<CommentPage, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let continuation = continuation.clone();
+        Box::pin(async move {
+            if continuation.platform != Self::platform_id() {
+                return Err(pcore::Error::UnsupportedOperation(
+                    "comment continuation of a different platform",
+                ));
+            }
+            let paginator = s
+                .rusty_pipe
+                .query()
+                .video_comments(&continuation.token, None)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            Ok(rustypipe_comments_to_core_page(paginator))
+        })
+    }
+}
+
+fn rustypipe_comment_continuation(ctoken: Option<String>) -> Option<CommentContinuation> {
+    ctoken.map(|token| CommentContinuation {
+        platform: RustyPipeProvider::platform_id(),
+        token,
+    })
+}
+
+fn rustypipe_comments_to_core_page(p: Paginator<rustypipe::model::Comment>) -> CommentPage {
+    CommentPage {
+        comments: p
+            .items
+            .into_iter()
+            .map(rustypipe_comment_to_core_comment)
+            .collect(),
+        count: p.count,
+        next: rustypipe_comment_continuation(p.ctoken),
+    }
+}
+
+fn rustypipe_comment_to_core_comment(c: rustypipe::model::Comment) -> pcore::Comment {
+    pcore::Comment {
+        id: c.id,
+        author: c.author.map(rustypipe_channel_tag_to_core_channel),
+        text: c.text.to_plaintext(),
+        uploaded: c
+            .publish_date
+            .and_then(|d| chrono::DateTime::from_timestamp(d.unix_timestamp(), 0)),
+        likes: c.like_count.map(u64::from),
+        reply_count: c.reply_count.into(),
+        replies: if c.reply_count > 0 {
+            rustypipe_comment_continuation(c.replies.ctoken)
+        } else {
+            None
+        },
+        by_uploader: c.by_owner,
+        pinned: c.pinned,
+        hearted: c.hearted,
     }
 }
 

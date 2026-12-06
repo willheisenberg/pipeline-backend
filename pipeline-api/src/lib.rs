@@ -108,4 +108,35 @@ impl Provider for PipelineApi {
         };
         provider.channel_information(channel_id)
     }
+
+    fn comments(
+        &self,
+        video_id: &pcore::VideoId,
+        order: pcore::CommentOrder,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::CommentPage, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&video_id.platform) else {
+            return provider_not_found(video_id.platform.clone());
+        };
+        provider.comments(video_id, order)
+    }
+
+    fn comments_continuation(
+        &self,
+        continuation: &pcore::CommentContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::CommentPage, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&continuation.platform) else {
+            return provider_not_found(continuation.platform.clone());
+        };
+        provider.comments_continuation(continuation)
+    }
+}
+
+fn provider_not_found<T: 'static>(
+    platform: PlatformId,
+) -> Pin<Box<dyn Future<Output = Result<T, pcore::Error>> + Send>> {
+    Box::pin(async move {
+        Err(pcore::Error::ProviderSpecific(Box::new(
+            error::Error::ProviderNotFound(platform),
+        )))
+    })
 }

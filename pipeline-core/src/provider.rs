@@ -1,5 +1,8 @@
 use crate::stream::SearchStream;
-use crate::{Channel, ChannelId, Error, Video, VideoFetcherStream, VideoId};
+use crate::{
+    Channel, ChannelId, CommentContinuation, CommentOrder, CommentPage, Error, Video,
+    VideoFetcherStream, VideoId,
+};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -28,6 +31,27 @@ pub trait Provider {
         &self,
         channel_id: &ChannelId,
     ) -> Pin<Box<dyn Future<Output = Result<Channel, Error>> + Send>>;
+
+    /// Get the first page of [Comments][crate::Comment] to a [Video][crate::Video].
+    ///
+    /// Not every provider supports comments; the default implementation returns
+    /// [Error::UnsupportedOperation].
+    fn comments(
+        &self,
+        _video_id: &VideoId,
+        _order: CommentOrder,
+    ) -> Pin<Box<dyn Future<Output = Result<CommentPage, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("comments")) })
+    }
+
+    /// Get further [Comments][crate::Comment] using a [CommentContinuation], i.e. the next page
+    /// of comments or the replies to a comment.
+    fn comments_continuation(
+        &self,
+        _continuation: &CommentContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<CommentPage, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("comments")) })
+    }
 }
 
 #[cfg(test)]

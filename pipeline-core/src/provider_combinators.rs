@@ -135,6 +135,40 @@ impl<
             }
         })
     }
+
+    fn comments(
+        &self,
+        video_id: &crate::VideoId,
+        order: crate::CommentOrder,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::CommentPage, crate::Error>> + Send>> {
+        let s = self.clone();
+        let video_id = video_id.clone();
+        Box::pin(async move {
+            match s.primary.comments(&video_id, order).await {
+                Ok(page) => Ok(page),
+                Err(e) => {
+                    log::debug!("Failed to get comments from primary provider: {e}; trying the secondary provider.");
+                    s.fallback.comments(&video_id, order).await
+                }
+            }
+        })
+    }
+
+    fn comments_continuation(
+        &self,
+        continuation: &crate::CommentContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::CommentPage, crate::Error>> + Send>> {
+        // The continuation token was created by one of the providers, but it is not known which.
+        // Only the provider that created it can interpret it; the other one fails.
+        let s = self.clone();
+        let continuation = continuation.clone();
+        Box::pin(async move {
+            match s.primary.comments_continuation(&continuation).await {
+                Ok(page) => Ok(page),
+                Err(_) => s.fallback.comments_continuation(&continuation).await,
+            }
+        })
+    }
 }
 
 pub trait ProviderExt: 'static + Provider + Send + Sync + Clone {
