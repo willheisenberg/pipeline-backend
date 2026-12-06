@@ -9,6 +9,7 @@ use rustypipe::client::RustyPipe;
 use rustypipe::model::YouTubeItem;
 use rustypipe::model::paginator::Paginator;
 use rustypipe::model::richtext::ToPlaintext;
+use rustypipe::param::Language;
 use std::future::Future;
 use std::pin::Pin;
 use url::Url;
@@ -25,12 +26,31 @@ impl RustyPipeProvider {
     // TODO: Configurable Client
     // TODO: Error
     pub fn new<P: Into<PathBuf>>(storage_dir: P) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_with_language(storage_dir, None)
+    }
+
+    /// Create a new [RustyPipeProvider] which requests content in the given language.
+    ///
+    /// YouTube translates titles and descriptions into the requested language if a
+    /// translation is available. Content which is already in this language keeps its
+    /// original title. The language is given as a code like `de` or `en-GB`. Unknown
+    /// codes fall back to the default language (English).
+    pub fn new_with_language<P: Into<PathBuf>>(
+        storage_dir: P,
+        language: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut builder = RustyPipe::builder().storage_dir(storage_dir).no_reporter();
+        if let Some(lang) = language.and_then(|l| l.parse::<Language>().ok()) {
+            builder = builder.lang(lang);
+        }
         Ok(Self {
-            rusty_pipe: RustyPipe::builder()
-                .storage_dir(storage_dir)
-                .no_reporter()
-                .build()?,
+            rusty_pipe: builder.build()?,
         })
+    }
+
+    /// Check whether the given code is a language known to YouTube, e.g. `de` or `en-GB`.
+    pub fn is_supported_language(language: &str) -> bool {
+        language.parse::<Language>().is_ok()
     }
 
     fn channel_information_sync(
