@@ -2,8 +2,8 @@ use async_stream::stream;
 use chrono::TimeDelta;
 use pcore::{
     Channel, ChannelAbout, ChannelId, ChannelTab, CommentContinuation, CommentOrder, CommentPage,
-    PlatformId, Playlist, PlaylistId, Provider, SearchItem, SearchStream, SearchStreamResult,
-    Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    PlatformId, Playlist, PlaylistId, Post, PostContinuation, PostPage, Provider, SearchItem,
+    SearchStream, SearchStreamResult, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use rustypipe::client::RustyPipe;
 use rustypipe::model::paginator::Paginator;
@@ -439,6 +439,50 @@ impl Provider for RustyPipeProvider {
         })
     }
 
+    fn channel_posts(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<PostPage, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            let paginator = s
+                .rusty_pipe
+                .query()
+                .channel_posts(&channel_id.id)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            Ok(rustypipe_posts_to_core_page(paginator, &channel_id))
+        })
+    }
+
+    fn channel_posts_continuation(
+        &self,
+        continuation: &PostContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<PostPage, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let continuation = continuation.clone();
+        Box::pin(async move {
+            if continuation.platform != Self::platform_id() {
+                return Err(pcore::Error::UnsupportedOperation(
+                    "post continuation of a different platform",
+                ));
+            }
+            let paginator = s
+                .rusty_pipe
+                .query()
+                .channel_posts_continuation(&continuation.token)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            // The channel is only needed for attached videos without a channel, which are rare.
+            let channel_id = ChannelId {
+                id: String::new(),
+                platform: Self::platform_id(),
+            };
+            Ok(rustypipe_posts_to_core_page(paginator, &channel_id))
+        })
+    }
+
     fn comments_continuation(
         &self,
         continuation: &CommentContinuation,
@@ -459,6 +503,96 @@ impl Provider for RustyPipeProvider {
                 .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
             Ok(rustypipe_comments_to_core_page(paginator))
         })
+    }
+}
+
+fn rustypipe_posts_to_core_page(
+    p: Paginator<rustypipe::model::ChannelPost>,
+    channel_id: &ChannelId,
+) -> PostPage {
+    PostPage {
+        posts: p
+            .items
+            .into_iter()
+            .map(|post| rustypipe_post_to_core_post(post, channel_id))
+            .collect(),
+        next: p.ctoken.map(|token| PostContinuation {
+            platform: RustyPipeProvider::platform_id(),
+            token,
+        }),
+    }
+}
+
+fn rustypipe_post_to_core_post(
+    post: rustypipe::model::ChannelPost,
+    channel_id: &ChannelId,
+) -> Post {
+    use rustypipe::model::richtext::TextComponent;
+    // Web links are shown with their full URL, mentions of channels and videos with their text.
+    // Mentions are enclosed in directional formatting characters instead of spaces.
+    let mut text = String::new();
+    let mut space_after_mention = false;
+    for c in &post.text.0 {
+        let part = match c {
+            TextComponent::Web { url, .. } => url.as_str(),
+            TextComponent::YouTube { text, .. } => text.trim_matches(|ch: char| {
+                ch == '\u{202a}' || ch == '\u{202c}' || ch.is_whitespace()
+            }),
+            _ => c.get_text(),
+        };
+        let starts_with_space = part.starts_with(char::is_whitespace);
+        if space_after_mention
+            && !starts_with_space
+            && !part.starts_with([',', '.', '!', '?', ':', ';', ')'])
+        {
+            text.push(' ');
+        }
+        space_after_mention = false;
+        if let TextComponent::YouTube { .. } = c {
+            if !text.is_empty() && !text.ends_with(char::is_whitespace) && !text.ends_with('(') {
+                text.push(' ');
+            }
+            space_after_mention = true;
+        }
+        text.push_str(part);
+    }
+    Post {
+        id: post.id,
+        text,
+        published: post
+            .publish_date
+            .and_then(|d| chrono::DateTime::from_timestamp(d.unix_timestamp(), 0)),
+        published_text: post.publish_date_txt,
+        likes: post.like_count,
+        images: post
+            .images
+            .iter()
+            .filter_map(|resolutions| {
+                resolutions
+                    .iter()
+                    .max_by_key(|t| t.width)
+                    .and_then(|t| Url::parse(&t.url).ok())
+            })
+            .collect(),
+        video: post.video.map(|v| {
+            let channel = v
+                .channel
+                .clone()
+                .map(rustypipe_channel_tag_to_core_channel)
+                .unwrap_or_else(|| Channel {
+                    id: channel_id.clone(),
+                    name: String::new(),
+                    avatar: None,
+                    banner: None,
+                    description: None,
+                    subscribers: None,
+                });
+            rustypipe_to_core_video_lenient(&v, channel)
+        }),
+        poll: post.poll.map(|p| pcore::Poll {
+            choices: p.choices,
+            votes: p.vote_count,
+        }),
     }
 }
 

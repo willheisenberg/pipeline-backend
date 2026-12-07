@@ -171,6 +171,26 @@ impl Provider for PipelineApi {
         };
         provider.channel_about(channel_id)
     }
+
+    fn channel_posts(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::PostPage, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&channel_id.platform) else {
+            return provider_not_found(channel_id.platform.clone());
+        };
+        provider.channel_posts(channel_id)
+    }
+
+    fn channel_posts_continuation(
+        &self,
+        continuation: &pcore::PostContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::PostPage, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&continuation.platform) else {
+            return provider_not_found(continuation.platform.clone());
+        };
+        provider.channel_posts_continuation(continuation)
+    }
 }
 
 fn provider_not_found<T: 'static>(

@@ -265,6 +265,38 @@ impl<
             }
         })
     }
+
+    fn channel_posts(
+        &self,
+        channel_id: &crate::ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::PostPage, crate::Error>> + Send>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            match s.primary.channel_posts(&channel_id).await {
+                Ok(page) => Ok(page),
+                Err(e) => {
+                    log::debug!("Failed to get posts from primary provider: {e}; trying the secondary provider.");
+                    s.fallback.channel_posts(&channel_id).await
+                }
+            }
+        })
+    }
+
+    fn channel_posts_continuation(
+        &self,
+        continuation: &crate::PostContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::PostPage, crate::Error>> + Send>> {
+        // Only the provider that created the token can interpret it.
+        let s = self.clone();
+        let continuation = continuation.clone();
+        Box::pin(async move {
+            match s.primary.channel_posts_continuation(&continuation).await {
+                Ok(page) => Ok(page),
+                Err(_) => s.fallback.channel_posts_continuation(&continuation).await,
+            }
+        })
+    }
 }
 
 pub trait ProviderExt: 'static + Provider + Send + Sync + Clone {

@@ -1,7 +1,8 @@
 use crate::stream::SearchStream;
 use crate::{
     Channel, ChannelAbout, ChannelId, ChannelTab, CommentContinuation, CommentOrder, CommentPage,
-    Error, Playlist, PlaylistId, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
+    Error, Playlist, PlaylistId, PostContinuation, PostPage, Video, VideoFetcherStream,
+    VideoFetcherStreamResult, VideoId,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -101,6 +102,25 @@ pub trait Provider {
         _channel_id: &ChannelId,
     ) -> Pin<Box<dyn Future<Output = Result<ChannelAbout, Error>> + Send>> {
         Box::pin(async { Err(Error::UnsupportedOperation("channel about")) })
+    }
+
+    /// Get the first page of [Posts][crate::Post] of a channel, newest first.
+    ///
+    /// Not every provider supports posts; the default implementation returns
+    /// [Error::UnsupportedOperation].
+    fn channel_posts(
+        &self,
+        _channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<PostPage, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("posts")) })
+    }
+
+    /// Get the next page of [Posts][crate::Post] using a [PostContinuation].
+    fn channel_posts_continuation(
+        &self,
+        _continuation: &PostContinuation,
+    ) -> Pin<Box<dyn Future<Output = Result<PostPage, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("posts")) })
     }
 }
 

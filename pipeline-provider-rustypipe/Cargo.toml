@@ -10,7 +10,7 @@ repository = "https://gitlab.com/schmiddi-on-mobile/pipeline-backend"
 [dependencies]
 pcore = { package = "pipeline-core", path = "../pipeline-core" }
 # Fork with fixes for the current YouTube format of shorts and playlists (based on a5c9ca8)
-rustypipe = { git = "https://github.com/willheisenberg/rustypipe.git", rev = "31abc61254d528baaa8f955a41037e4d8cd9849d" }
+rustypipe = { git = "https://github.com/willheisenberg/rustypipe.git", rev = "47c74ab9eddb11369d57dc8a37e4d2a2088404ad" }
 
 reqwest = { workspace = true }
 tokio = { workspace = true, features = [ "time"] }
