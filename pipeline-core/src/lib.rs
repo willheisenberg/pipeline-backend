@@ -1,6 +1,7 @@
 mod channel;
 mod comment;
 mod error;
+mod playlist;
 mod provider;
 mod provider_combinators;
 mod search;
@@ -10,7 +11,8 @@ mod video;
 pub use channel::{Channel, ChannelId};
 pub use comment::{Comment, CommentContinuation, CommentOrder, CommentPage};
 pub use error::Error;
-pub use provider::{PlatformId, Provider};
+pub use playlist::{ChannelAbout, ChannelTab, Playlist, PlaylistId};
+pub use provider::{unsupported_video_stream, PlatformId, Provider};
 pub use provider_combinators::{FallbackProvider, ProviderExt};
 pub use search::SearchItem;
 pub use stream::{

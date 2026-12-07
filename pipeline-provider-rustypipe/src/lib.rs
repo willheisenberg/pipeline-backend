@@ -1,14 +1,15 @@
 use async_stream::stream;
 use chrono::TimeDelta;
 use pcore::{
-    Channel, ChannelId, CommentContinuation, CommentOrder, CommentPage, PlatformId, Provider,
-    SearchItem, SearchStream, SearchStreamResult, Video, VideoFetcherStream,
-    VideoFetcherStreamResult, VideoId,
+    Channel, ChannelAbout, ChannelId, ChannelTab, CommentContinuation, CommentOrder, CommentPage,
+    PlatformId, Playlist, PlaylistId, Provider, SearchItem, SearchStream, SearchStreamResult,
+    Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use rustypipe::client::RustyPipe;
-use rustypipe::model::YouTubeItem;
 use rustypipe::model::paginator::Paginator;
 use rustypipe::model::richtext::ToPlaintext;
+use rustypipe::model::{VideoItem, YouTubeItem};
+use rustypipe::param::ChannelVideoTab;
 use rustypipe::param::Language;
 use std::future::Future;
 use std::pin::Pin;
@@ -69,6 +70,54 @@ impl RustyPipeProvider {
             let channel = result.unwrap();
             Ok(rustypipe_channel_info_to_core_channel(channel))
         })
+    }
+
+    /// Stream all videos of a paginator, reporting the progress for the given channel.
+    ///
+    /// Videos without a channel are attributed to `fallback_channel`.
+    fn stream_paginator(
+        &self,
+        first_page: Paginator<VideoItem>,
+        progress_channel: ChannelId,
+        fallback_channel: Option<Channel>,
+    ) -> impl futures::Stream<Item = VideoFetcherStreamResult> + Send + Sync + use<> {
+        let q = self.rusty_pipe.query();
+        stream! {
+            yield VideoFetcherStreamResult::Loaded(vec![progress_channel.clone()]);
+            let mut paginator = Some(first_page);
+            while let Some(mut page) = paginator {
+                let mut had_video = false;
+                for item in page.items.drain(..) {
+                    let channel = item
+                        .channel
+                        .clone()
+                        .map(rustypipe_channel_tag_to_core_channel)
+                        .or_else(|| fallback_channel.clone());
+                    let Some(channel) = channel else {
+                        log::warn!("Skipping rustypipe video without channel: {:#?}", item);
+                        continue;
+                    };
+                    had_video = true;
+                    yield VideoFetcherStreamResult::NextVideo(rustypipe_to_core_video_lenient(&item, channel));
+                }
+
+                if !had_video {
+                    break;
+                }
+
+                yield VideoFetcherStreamResult::Loading(vec![progress_channel.clone()]);
+                match page.next(&q).await {
+                    Ok(next) => {
+                        yield VideoFetcherStreamResult::Loaded(vec![progress_channel.clone()]);
+                        paginator = next;
+                    }
+                    Err(e) => {
+                        yield VideoFetcherStreamResult::ErrorLoading(vec![progress_channel.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                        return;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -248,6 +297,148 @@ impl Provider for RustyPipeProvider {
         })
     }
 
+    fn channel_tab_videos(
+        &self,
+        channel_id: &ChannelId,
+        tab: ChannelTab,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        let s = self.clone();
+        let c = channel_id.clone();
+        let rp_tab = match tab {
+            ChannelTab::Videos => ChannelVideoTab::Videos,
+            ChannelTab::Shorts => ChannelVideoTab::Shorts,
+            ChannelTab::Live => ChannelVideoTab::Live,
+        };
+        Box::pin(stream! {
+            yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
+            let result = s.rusty_pipe.query().channel_videos_tab(&c.id, rp_tab).await;
+            let channel = match result {
+                Ok(channel) => channel,
+                Err(e) => {
+                    yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                    return;
+                }
+            };
+            let content = channel.content.clone();
+            let core_channel = rustypipe_channel_info_to_core_channel(channel);
+            for await result in s.stream_paginator(content, c.clone(), Some(core_channel)) {
+                yield result;
+            }
+        })
+    }
+
+    fn channel_playlists(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Playlist>, pcore::Error>> + Send>> {
+        // Channels rarely have more playlists than fit on a few pages.
+        const MAX_PAGES: usize = 5;
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            let q = s.rusty_pipe.query();
+            let channel = q
+                .channel_playlists(&channel_id.id)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            let mut paginator = channel.content.clone();
+            let core_channel = rustypipe_channel_info_to_core_channel(channel);
+            let mut playlists = Vec::new();
+            for _ in 0..MAX_PAGES {
+                playlists.extend(paginator.items.drain(..).map(|p| {
+                    Playlist {
+                        id: PlaylistId {
+                            id: p.id,
+                            platform: Self::platform_id(),
+                        },
+                        name: p.name,
+                        thumbnail: p
+                            .thumbnail
+                            .iter()
+                            .rev()
+                            .flat_map(|t| Url::parse(&t.url))
+                            .next(),
+                        video_count: p.video_count,
+                        channel: Some(core_channel.clone()),
+                    }
+                }));
+                match paginator.next(&q).await {
+                    Ok(Some(next)) => paginator = next,
+                    Ok(None) => break,
+                    Err(e) => {
+                        log::warn!("Failed to load further playlists: {e}");
+                        break;
+                    }
+                }
+            }
+            Ok(playlists)
+        })
+    }
+
+    fn playlist_videos(
+        &self,
+        playlist_id: &PlaylistId,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        let s = self.clone();
+        let p = playlist_id.clone();
+        let c = channel_id.clone();
+        Box::pin(stream! {
+            yield VideoFetcherStreamResult::Loading(vec![c.clone()]);
+            let playlist = match s.rusty_pipe.query().playlist(&p.id).await {
+                Ok(playlist) => playlist,
+                Err(e) => {
+                    yield VideoFetcherStreamResult::ErrorLoading(vec![c.clone()], pcore::Error::ProviderSpecific(Box::new(e)));
+                    return;
+                }
+            };
+            let fallback_channel = playlist.channel.map(|ch| Channel {
+                id: ChannelId {
+                    id: ch.id,
+                    platform: Self::platform_id(),
+                },
+                name: ch.name,
+                avatar: None,
+                banner: None,
+                description: None,
+                subscribers: None,
+            });
+            for await result in s.stream_paginator(playlist.videos, c.clone(), fallback_channel) {
+                yield result;
+            }
+        })
+    }
+
+    fn channel_about(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<ChannelAbout, pcore::Error>> + Send>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            let info = s
+                .rusty_pipe
+                .query()
+                .channel_info(&channel_id.id)
+                .await
+                .map_err(|e| pcore::Error::ProviderSpecific(Box::new(e)))?;
+            Ok(ChannelAbout {
+                description: Some(info.description).filter(|d| !d.is_empty()),
+                video_count: info.video_count,
+                view_count: info.view_count,
+                created: info.create_date.and_then(|d| {
+                    chrono::NaiveDate::from_ymd_opt(
+                        d.year(),
+                        u8::from(d.month()).into(),
+                        d.day().into(),
+                    )
+                }),
+                country: info.country.map(|c| c.to_string().to_uppercase()),
+                links: info.links,
+            })
+        })
+    }
+
     fn comments_continuation(
         &self,
         continuation: &CommentContinuation,
@@ -345,6 +536,35 @@ fn rustypipe_to_core_video_for_channel(
         is_live: Some(v.is_live),
         // TODO: I'm not sure this is always the correct measure.
         requires_payment: Some(v.view_count.is_none()),
+    })
+}
+
+/// Like [rustypipe_to_core_video_for_channel], but also converts videos without a publish date
+/// (e.g. shorts). Their upload time is the UNIX epoch.
+fn rustypipe_to_core_video_lenient(v: &VideoItem, c: pcore::Channel) -> pcore::Video {
+    rustypipe_to_core_video_for_channel(v, c.clone()).unwrap_or_else(|| Video {
+        playable_url: Url::parse_with_params("https://youtube.com/watch", &[("v", &v.id)])
+            .expect("YouTube URL parseable with video ID"),
+        id: VideoId {
+            id: v.id.to_owned(),
+            platform: RustyPipeProvider::platform_id(),
+        },
+        uploader: c,
+        title: v.name.to_owned(),
+        uploaded: chrono::DateTime::UNIX_EPOCH,
+        duration: v.duration.map(|s| TimeDelta::seconds(s as i64)),
+        thumbnail: v
+            .thumbnail
+            .iter()
+            .rev()
+            .flat_map(|t| Url::parse(&t.url))
+            .next(),
+        description: v.short_description.to_owned(),
+        views: v.view_count,
+        likes: None,
+        dislikes: None,
+        is_live: Some(v.is_live),
+        requires_payment: Some(false),
     })
 }
 

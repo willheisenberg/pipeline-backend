@@ -1520,7 +1520,7 @@ checksum = "8a0d197bd2c9dc6e53b84da9556a69ba4cdfab8619eb41a8bd1cc2027a0f6b1d"
 [[package]]
 name = "rustypipe"
 version = "0.11.4"
-source = "git+https://gitlab.com/schmiddi-on-mobile/rustypipe.git?rev=a5c9ca89f26651419a53ca73e81ffdd572c80011#a5c9ca89f26651419a53ca73e81ffdd572c80011"
+source = "git+https://github.com/willheisenberg/rustypipe.git?rev=31abc61254d528baaa8f955a41037e4d8cd9849d#31abc61254d528baaa8f955a41037e4d8cd9849d"
 dependencies = [
  "data-encoding",
  "fancy-regex",

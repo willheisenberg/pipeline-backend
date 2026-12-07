@@ -129,6 +129,48 @@ impl Provider for PipelineApi {
         };
         provider.comments_continuation(continuation)
     }
+
+    fn channel_tab_videos(
+        &self,
+        channel_id: &ChannelId,
+        tab: pcore::ChannelTab,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        let Some(provider) = self.registered_providers.get(&channel_id.platform) else {
+            return pcore::unsupported_video_stream(channel_id, "provider not found");
+        };
+        provider.channel_tab_videos(channel_id, tab)
+    }
+
+    fn channel_playlists(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<pcore::Playlist>, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&channel_id.platform) else {
+            return provider_not_found(channel_id.platform.clone());
+        };
+        provider.channel_playlists(channel_id)
+    }
+
+    fn playlist_videos(
+        &self,
+        playlist_id: &pcore::PlaylistId,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        let Some(provider) = self.registered_providers.get(&playlist_id.platform) else {
+            return pcore::unsupported_video_stream(channel_id, "provider not found");
+        };
+        provider.playlist_videos(playlist_id, channel_id)
+    }
+
+    fn channel_about(
+        &self,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<pcore::ChannelAbout, pcore::Error>> + Send>> {
+        let Some(provider) = self.registered_providers.get(&channel_id.platform) else {
+            return provider_not_found(channel_id.platform.clone());
+        };
+        provider.channel_about(channel_id)
+    }
 }
 
 fn provider_not_found<T: 'static>(

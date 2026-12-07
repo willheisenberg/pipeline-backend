@@ -1,7 +1,7 @@
 use crate::stream::SearchStream;
 use crate::{
-    Channel, ChannelId, CommentContinuation, CommentOrder, CommentPage, Error, Video,
-    VideoFetcherStream, VideoId,
+    Channel, ChannelAbout, ChannelId, ChannelTab, CommentContinuation, CommentOrder, CommentPage,
+    Error, Playlist, PlaylistId, Video, VideoFetcherStream, VideoFetcherStreamResult, VideoId,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -52,6 +52,72 @@ pub trait Provider {
     ) -> Pin<Box<dyn Future<Output = Result<CommentPage, Error>> + Send>> {
         Box::pin(async { Err(Error::UnsupportedOperation("comments")) })
     }
+
+    /// Return a stream of the [Videos][crate::Video] in a tab of a channel page, newest first.
+    ///
+    /// The default implementation returns [Provider::videos_for_channels] for
+    /// [ChannelTab::Videos] and [Error::UnsupportedOperation] for the other tabs.
+    fn channel_tab_videos(
+        &self,
+        channel_id: &ChannelId,
+        tab: ChannelTab,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        if tab == ChannelTab::Videos {
+            return self.videos_for_channels(std::slice::from_ref(channel_id));
+        }
+        unsupported_video_stream(channel_id, "channel tabs")
+    }
+
+    /// Get the [Playlists][crate::Playlist] of a channel.
+    ///
+    /// Not every provider supports playlists; the default implementation returns
+    /// [Error::UnsupportedOperation].
+    fn channel_playlists(
+        &self,
+        _channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Playlist>, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("playlists")) })
+    }
+
+    /// Return a stream of the [Videos][crate::Video] of a playlist in the order of the playlist.
+    ///
+    /// The stream reports the progress of loading for the channel the playlist was requested for.
+    /// Not every provider supports playlists; the default implementation returns
+    /// [Error::UnsupportedOperation].
+    fn playlist_videos(
+        &self,
+        _playlist_id: &PlaylistId,
+        channel_id: &ChannelId,
+    ) -> Pin<Box<dyn VideoFetcherStream>> {
+        unsupported_video_stream(channel_id, "playlists")
+    }
+
+    /// Get additional information about a channel for its "About" page.
+    ///
+    /// Not every provider supports this; the default implementation returns
+    /// [Error::UnsupportedOperation].
+    fn channel_about(
+        &self,
+        _channel_id: &ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<ChannelAbout, Error>> + Send>> {
+        Box::pin(async { Err(Error::UnsupportedOperation("channel about")) })
+    }
+}
+
+/// A [VideoFetcherStream] which only reports that loading the channel failed because the
+/// operation is not supported.
+pub fn unsupported_video_stream(
+    channel_id: &ChannelId,
+    operation: &'static str,
+) -> Pin<Box<dyn VideoFetcherStream>> {
+    let channel_id = channel_id.clone();
+    Box::pin(futures::stream::iter([
+        VideoFetcherStreamResult::Loading(vec![channel_id.clone()]),
+        VideoFetcherStreamResult::ErrorLoading(
+            vec![channel_id],
+            Error::UnsupportedOperation(operation),
+        ),
+    ]))
 }
 
 #[cfg(test)]

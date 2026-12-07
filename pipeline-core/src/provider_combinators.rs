@@ -6,8 +6,41 @@ use async_stream::stream;
 use futures::StreamExt;
 
 use crate::{
-    merge_video_streams, ChannelId, Provider, SearchStreamResult, VideoFetcherStreamResult,
+    merge_video_streams, ChannelId, Provider, SearchStreamResult, VideoFetcherStream,
+    VideoFetcherStreamResult,
 };
+
+/// Use the stream of the fallback if the primary stream fails before yielding any video.
+fn fallback_video_stream<F>(
+    primary: Pin<Box<dyn VideoFetcherStream>>,
+    fallback: F,
+) -> Pin<Box<dyn VideoFetcherStream>>
+where
+    F: FnOnce() -> Pin<Box<dyn VideoFetcherStream>> + Send + Sync + 'static,
+{
+    Box::pin(stream! {
+        let mut primary = primary.peekable();
+        let mut failed = false;
+        while let Some(result) = Pin::new(&mut primary).next_if(|r| !matches!(r, VideoFetcherStreamResult::NextVideo(_))).await {
+            if let VideoFetcherStreamResult::ErrorLoading(_, ref reason) = result {
+                log::warn!("Primary provider failed: {}; using the secondary provider instead.", reason);
+                failed = true;
+                break;
+            }
+            yield result;
+        }
+
+        if failed {
+            for await result in fallback() {
+                yield result;
+            }
+        } else {
+            for await result in primary {
+                yield result;
+            }
+        }
+    })
+}
 
 #[derive(Clone)]
 pub struct FallbackProvider<
@@ -166,6 +199,69 @@ impl<
             match s.primary.comments_continuation(&continuation).await {
                 Ok(page) => Ok(page),
                 Err(_) => s.fallback.comments_continuation(&continuation).await,
+            }
+        })
+    }
+    fn channel_tab_videos(
+        &self,
+        channel_id: &crate::ChannelId,
+        tab: crate::ChannelTab,
+    ) -> Pin<Box<dyn crate::VideoFetcherStream>> {
+        let s = self.clone();
+        let fallback_channel = channel_id.clone();
+        fallback_video_stream(
+            self.primary.channel_tab_videos(channel_id, tab),
+            move || s.fallback.channel_tab_videos(&fallback_channel, tab),
+        )
+    }
+
+    fn channel_playlists(
+        &self,
+        channel_id: &crate::ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<crate::Playlist>, crate::Error>> + Send>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            match s.primary.channel_playlists(&channel_id).await {
+                Ok(playlists) => Ok(playlists),
+                Err(e) => {
+                    log::debug!("Failed to get playlists from primary provider: {e}; trying the secondary provider.");
+                    s.fallback.channel_playlists(&channel_id).await
+                }
+            }
+        })
+    }
+
+    fn playlist_videos(
+        &self,
+        playlist_id: &crate::PlaylistId,
+        channel_id: &crate::ChannelId,
+    ) -> Pin<Box<dyn crate::VideoFetcherStream>> {
+        let s = self.clone();
+        let fallback_playlist = playlist_id.clone();
+        let fallback_channel = channel_id.clone();
+        fallback_video_stream(
+            self.primary.playlist_videos(playlist_id, channel_id),
+            move || {
+                s.fallback
+                    .playlist_videos(&fallback_playlist, &fallback_channel)
+            },
+        )
+    }
+
+    fn channel_about(
+        &self,
+        channel_id: &crate::ChannelId,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::ChannelAbout, crate::Error>> + Send>> {
+        let s = self.clone();
+        let channel_id = channel_id.clone();
+        Box::pin(async move {
+            match s.primary.channel_about(&channel_id).await {
+                Ok(about) => Ok(about),
+                Err(e) => {
+                    log::debug!("Failed to get channel about from primary provider: {e}; trying the secondary provider.");
+                    s.fallback.channel_about(&channel_id).await
+                }
             }
         })
     }
